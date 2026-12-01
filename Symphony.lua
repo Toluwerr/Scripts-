@@ -5,17 +5,18 @@ local global = _G
 
 local previous = global.__SYMPHONY_AP
 if previous then
-    previous.alive = false
     if type(previous.cleanup) == "function" then
         pcall(previous.cleanup)
     else
         pcall(function() previous.conn:Disconnect() end)
         pcall(function() previous.win:Destroy() end)
     end
+    previous.alive = false
+    pcall(function() if previous.win then previous.win:Destroy() end end)
     global.__SYMPHONY_AP = nil
 end
 
-local state = {
+local state: {[string]: any} = {
     alive = true,
     enabled = false,
     humanize = false,
@@ -23,12 +24,17 @@ local state = {
     amount = 35,
     lastNote = {},
     offsets = setmetatable({}, {__mode = "k"}),
-    played = setmetatable({}, {__mode = "k"})
+    played = setmetatable({}, {__mode = "k"}),
+    attempts = 0,
+    hits = 0,
+    errors = 0,
+    lastResolve = 0
 }
 
 local function upvalues(fn)
     local ok, values = pcall(getupvalues, fn)
     if ok and type(values) == "table" then return values end
+    return nil
 end
 
 local function isKeymap(value)
@@ -42,13 +48,13 @@ end
 local function validateLaneDown(fn)
     if type(fn) ~= "function" then return end
     local values = upvalues(fn)
-    if not values or #values < 13 then return end
+    if not values then return end
     local config = values[8]
     if type(config) ~= "table"
         or type(rawget(config, "PerfectWindow")) ~= "number"
         or type(rawget(config, "DefaultLaneKeys")) ~= "table"
-        or type(values[4]) ~= "number"
-        or type(values[7]) ~= "number"
+        or (values[4] ~= nil and type(values[4]) ~= "number")
+        or (values[7] ~= nil and type(values[7]) ~= "number")
         or type(values[10]) ~= "table"
         or type(values[2]) ~= "table"
         or type(values[11]) ~= "number"
@@ -62,21 +68,22 @@ local function resolveEngine()
     for _, connection in ipairs(getconnections(player:GetAttributeChangedSignal("OrchestraPadKeys"))) do
         local outer = upvalues(connection.Function)
         if not outer or type(outer[1]) ~= "function"
-            or type(outer[2]) ~= "boolean" or type(outer[3]) ~= "function" then
+            or (outer[2] ~= nil and type(outer[2]) ~= "boolean")
+            or type(outer[3]) ~= "function" then
             continue
         end
         local bindings = upvalues(outer[3])
         if not bindings then continue end
-        for _, action in ipairs(bindings) do
+        for _, action in pairs(bindings) do
             if type(action) ~= "function" then continue end
             local values = upvalues(action)
             if not values then continue end
             local keymap
-            for _, value in ipairs(values) do
+            for _, value in pairs(values) do
                 if isKeymap(value) then keymap = value end
             end
             if not keymap then continue end
-            for _, value in ipairs(values) do
+            for _, value in pairs(values) do
                 local engine = validateLaneDown(value)
                 if engine then
                     engine.onLaneAction = action
@@ -100,17 +107,23 @@ local function keyForLane(lane)
     for candidate, mapped in pairs(engine.keymap) do
         if mapped == lane then return candidate end
     end
+    return nil
 end
 
 local function pressLane(lane)
     local key = keyForLane(lane)
     if not key then return false end
-    return pcall(engine.onLaneAction, nil, Enum.UserInputState.Begin, {KeyCode = key})
+    state.attempts = state.attempts + 1
+    local ok = pcall(engine.onLaneAction, nil, Enum.UserInputState.Begin, {KeyCode = key})
+    return ok
 end
 
 local function releaseLane(lane)
     if engine and state.lastNote[lane] then
-        pcall(function() engine.held[lane] = nil end)
+        local key = keyForLane(lane)
+        if key then
+            pcall(engine.onLaneAction, nil, Enum.UserInputState.End, {KeyCode = key})
+        end
     end
     state.lastNote[lane] = nil
 end
@@ -121,10 +134,42 @@ local function resetNotes()
     table.clear(state.played)
 end
 
-local function setEnabled(value)
-    state.enabled = state.alive and engine ~= nil and value == true
-    if not state.enabled then resetNotes() end
+local function updateStatus(message)
+    if not state.status then return end
+    message = message or (state.enabled and (engine and "Playing" or "Waiting for engine")
+        or (engine and "Ready" or "Waiting for engine"))
+    if state.statusText ~= message then
+        state.statusText = message
+        state.status:Set(message)
+    end
 end
+
+local function refreshEngine(force)
+    local now = os.clock()
+    local interval = engine and 2 or 0.75
+    if not force and now - state.lastResolve < interval then return end
+    state.lastResolve = now
+    local ok, found = pcall(resolveEngine)
+    if ok then
+        if not engine or engine.laneDown ~= found.laneDown then
+            resetNotes()
+            state.songStart = nil
+        end
+        engine, resolveError = found, nil
+        state.engine = engine
+    else
+        resolveError = tostring(found)
+        if not engine then state.engine = nil end
+    end
+    updateStatus()
+end
+
+local function setEnabled(value)
+    state.enabled = state.alive and value == true
+    if state.enabled then refreshEngine(true) else resetNotes() end
+    updateStatus()
+end
+state.setEnabled = setEnabled
 
 local function finite(value, fallback)
     if type(value) == "number" and value == value and math.abs(value) < math.huge then
@@ -147,13 +192,21 @@ local function noteDelay(note, perfect, frameTime)
 end
 
 local function update(dt)
-    if not state.alive or not state.enabled then return end
+    if not state.alive then return end
+    refreshEngine(false)
+    if not state.enabled or not engine then return end
     local values = upvalues(engine.laneDown)
     if not values then return end
     local clockOffset, songStart, notes = values[4], values[7], values[10]
     if type(clockOffset) ~= "number" or type(songStart) ~= "number" or type(notes) ~= "table" then
+        updateStatus("Waiting for song")
         return
     end
+    if type(values[1]) ~= "string" or values[1] == "" then
+        updateStatus("Waiting for instrument")
+        return
+    end
+    updateStatus("Playing")
 
     if state.songStart ~= songStart then
         resetNotes()
@@ -163,7 +216,8 @@ local function update(dt)
     local config = engine.Config
     local audioOffset = finite(config.AudioOffset, 0)
         + finite(player:GetAttribute("OrchestraAudioOffset"), 0) / 1000
-    local position = os.clock() + clockOffset - songStart - audioOffset
+    local now = os.clock() + clockOffset
+    local position = math.max(now, finite(values[6], now)) - songStart - audioOffset
     local good = finite(values[11], finite(config.GoodWindow, 0.12))
     local horizon = good + finite(config.LateGrace, 0.05) - 0.02
     local perfect = math.max(0, finite(config.PerfectWindow, 0))
@@ -186,7 +240,8 @@ local function update(dt)
         local delta = position - time
         if delta < noteDelay(note, perfect, frameTime) or delta > horizon then continue end
 
-        if pressLane(lane) then
+        if pressLane(lane) and note.Judged then
+            state.hits = state.hits + 1
             state.played[note] = true
             state.lastNote[lane] = {
                 time = time,
@@ -197,8 +252,9 @@ local function update(dt)
 end
 
 local function cleanup()
-    state.alive = false
+    if not state.alive then return end
     setEnabled(false)
+    state.alive = false
     if state.conn then
         pcall(function() state.conn:Disconnect() end)
         state.conn = nil
@@ -235,21 +291,18 @@ local built, widget = pcall(function()
         OnClose = cleanup
     })
     state.win = ui
-    local status = ui:Paragraph({Text = engine and "Ready" or "Engine unavailable"})
+    local status = ui:Paragraph({Text = engine and "Ready" or "Waiting for engine"})
+    state.status = status
     local autoplay
     autoplay = ui:Toggle({
         Text = "Autoplay",
         Value = false,
         Callback = function(value)
             setEnabled(value)
-            if value and not state.enabled then
-                if autoplay then autoplay:Set(false, false) end
-                status:Set("Engine unavailable")
-            else
-                status:Set(state.enabled and "Playing" or "Ready")
-            end
+            updateStatus()
         end
     })
+    state.autoplayControl = autoplay
     ui:Toggle({
         Text = "Humanize",
         Value = false,
@@ -273,7 +326,7 @@ local built, widget = pcall(function()
             state.antiAFK = value == true
         end
     })
-    if resolveError then status:Set("Engine unavailable: " .. resolveError:sub(1, 80)) end
+    updateStatus()
     return ui
 end)
 
@@ -295,6 +348,16 @@ state.idleConnection = player.Idled:Connect(function()
     end)
 end)
 
-if engine then
-    state.conn = RunService.Heartbeat:Connect(update)
-end
+state.conn = RunService.Heartbeat:Connect(function(dt)
+    local success, err = pcall(update, dt)
+    if not success then
+        state.errors = state.errors + 1
+        state.lastError = tostring(err)
+        updateStatus("Reconnecting")
+        if os.clock() - (state.lastWarning or 0) >= 3 then
+            state.lastWarning = os.clock()
+            warn("Symphony: " .. tostring(err))
+        end
+        state.lastResolve = 0
+    end
+end)
