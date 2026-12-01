@@ -253,8 +253,9 @@ end
 
 local function cleanup()
     if not state.alive then return end
-    setEnabled(false)
     state.alive = false
+    state.enabled = false
+    resetNotes()
     if state.conn then
         pcall(function() state.conn:Disconnect() end)
         state.conn = nil
