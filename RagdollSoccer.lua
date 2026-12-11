@@ -4,10 +4,12 @@ setthreadidentity(8)
 local Reborn = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)), "@Reborn"))()
 assert(type(Reborn) == "table" and type(Reborn.CreateWindow) == "function" and type(Reborn.Destroy) == "function", "Reborn could not load")
 local env = getgenv()
+local resetDefaults = env.__PoopSoccerResetDefaults == true
+env.__PoopSoccerResetDefaults = nil
 local previous = env.__PoopSoccer
-local retainedSettings = type(previous) == "table" and type(previous.settings) == "table" and table.clone(previous.settings)
-local retainedShots = type(previous) == "table" and type(previous.shots) == "table" and previous.shots
-local retainedClosed = type(previous) == "table" and previous.window and previous.window.Closed
+local retainedSettings = not resetDefaults and type(previous) == "table" and type(previous.settings) == "table" and table.clone(previous.settings)
+local retainedShots = not resetDefaults and type(previous) == "table" and type(previous.shots) == "table" and previous.shots
+local retainedClosed = not resetDefaults and type(previous) == "table" and previous.window and previous.window.Closed
 if env.__PoopSoccerLife then env.__PoopSoccerLife.cleanup() end
 local life = {active = true, cleaners = {}, errors = {}}
 function life.alive() return life.active end
@@ -91,23 +93,28 @@ local kickCancelRemote = Net:RemoteEvent("KickCancel")
 
 local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
 local defaults = {
+    mouseBall = false,
+    collisionHook = false,
+    hookSpeed = 100,
     shooting = true, style = "Finesse", corner = "Auto", curve = "Automatic",
-    power = 100, spin = 50, assist = false, 
-    speedEnabled = false, speed = 1.5, sprint = false,
+    power = 100, spin = 50, assist = false, shotMove = "None",
+    passing = true, autoPass = false, passType = "Auto", passVisual = true, 
+    speedEnabled = false, speed = 1.5, sprint = false, fly = false, flySpeed = 60,
     trajectory = true, marker = true, notifications = true,
     aimDot = true,
-    autoPoke = true,
+    autoPoke = true, noPokeCooldown = false, noSlideCooldown = false,
     jumpEnabled = true, infiniteJump = true, jumpHeight = 18, playerHitboxes = false, playerHitboxSize = 12, hitboxVisuals = true, ballExpander = true, ballHitboxRadius = 4, ballHitboxVisual = true,
-    freezeBall = false,
+    freezeBall = false, goalGuard = false,
     ballGlue = true, ballOrbit = false, ballGrabRange = 24, orbitRadius = 4, orbitSpeed = 32,
     antiRagdoll = true, antiSlide = true,
     autoGK = false, gkPosition = false,
     antiAFK = true, rejoinGK = true, performance = true, reducePostEffects = true, keepShadows = false, fpsCap = 240,
 }
-local S: any = {version = "0.50", settings = table.clone(defaults), shots = retainedShots or {}, status = "Ready | F to shoot", pokeStatus = "Watching the opposing ball carrier", pokeHistory = {}, busy = false, controls = {}, }
+local S: any = {version = "0.72", settings = table.clone(defaults), shots = retainedShots or {}, status = "Ready | F to shoot", pokeStatus = "Watching the opposing ball carrier", pokeHistory = {}, busy = false, controls = {}, }
+S.defaults = table.freeze(table.clone(defaults))
 local settingsPath = "Poop/soccer.settings.json"
 pcall(function()
-    if isfile(settingsPath) then
+    if not resetDefaults and isfile(settingsPath) then
         local saved = Http:JSONDecode(readfile(settingsPath))
         if type(saved) == "table" then
             for k, v in pairs(defaults) do
@@ -126,10 +133,14 @@ for key, default in pairs(defaults) do
     if type(default) == "number" and not finite(S.settings[key]) then S.settings[key] = default end
 end
 S.settings.speed = math.clamp(S.settings.speed, 0.5, 4)
+S.settings.flySpeed = math.clamp(S.settings.flySpeed, 5, 200)
 S.settings.power = math.clamp(S.settings.power, 50, 108)
 S.settings.spin = math.clamp(S.settings.spin, 0, 70)
 local styles = {"Power", "Finesse", "Trivela", "Laced", "Knuckleball (low spin)", "Curve"}
+local shotMoves = {"None", "Ronaldo chop", "Knock-on", "La Croqueta", "Cruyff turn", "Elastico", "Step over", "Roulette", "Rainbow flick", "Fake step over"}
+if not table.find(shotMoves, S.settings.shotMove) then S.settings.shotMove = "None" end
 local corners = {"Auto", "Top left", "Top right", "Low left", "Low right", "Centre"}
+if not table.find({"Auto", "Ground", "Lofted"}, S.settings.passType) then S.settings.passType = "Auto" end
 if not table.find(styles, S.settings.style) then S.settings.style = "Power" end
 if not table.find(corners, S.settings.corner) then S.settings.corner = "Auto" end
 if not table.find({"Automatic", "Left", "Right"}, S.settings.curve) then S.settings.curve = "Automatic" end
@@ -471,7 +482,12 @@ end
 
 local function frameContact(frames, position, velocity, gravity, duration, radius)
     local firstTime, firstPoint
+    local endpoint = position + velocity * duration - Vector3.yAxis * (gravity * 0.5 * duration * duration)
+    local margin = Vector3.one * (radius + 0.05)
+    local lo, hi = position:Min(endpoint) - margin, position:Max(endpoint) + margin
     for _, frame in ipairs(frames) do
+        if frame.lo and frame.hi and (frame.hi.X < lo.X or frame.lo.X > hi.X or frame.hi.Y < lo.Y
+            or frame.lo.Y > hi.Y or frame.hi.Z < lo.Z or frame.lo.Z > hi.Z) then continue end
         local time, point = frame:sweep(position, velocity, gravity, duration, radius)
         if finite(time) and point and time >= 0 and time <= duration
             and (not firstTime or time < firstTime) then
@@ -480,6 +496,116 @@ local function frameContact(frames, position, velocity, gravity, duration, radiu
     end
     return firstTime, firstPoint
 end
+
+local sharedFlightSolutions = {}
+local sharedFlightCount = 0
+local function makeMemoFlight(native, budget)
+    local flight = table.clone(native)
+    local stats = {solves = 0, warm = 0, exact = 0, cold = 0}
+    local cache = sharedFlightSolutions
+    function flight.solve(from, target, speed, side, back, params, ground, maximum, minimum)
+        stats.solves += 1
+        if budget then budget() end
+        local key = table.concat({target.X, target.Y, target.Z, speed, side, back, params.gravity, params.airDrag,
+            params.curve, params.friction, params.roll, params.rollDrag, params.bounce, ground, maximum or 0, minimum or 0}, ":")
+        local previous = cache[key]
+        local result
+        if previous and os.clock() - previous.at < 8 and (from - previous.from).Magnitude < 12 then
+            if (from - previous.from).Magnitude < 0.00001 then
+                stats.exact += 1
+                return previous.velocity, previous.spin, previous.time, previous.miss
+            end
+            stats.warm += 1
+            local flat = (target - from) * Vector3.new(1, 0, 1)
+            local range = flat.Magnitude
+            local forward = if range > 0.001 then flat / range else Vector3.new(0, 0, -1)
+            local pitch = math.atan2(previous.velocity.Y, (previous.velocity * Vector3.new(1, 0, 1)).Magnitude)
+            local delta = math.atan2(forward.Z, forward.X) - math.atan2(previous.velocity.Z, previous.velocity.X)
+            local yaw = math.atan2(math.sin(delta), math.cos(delta))
+            local stop = {from = from, dir = forward, dist = range}
+            local best, unchanged = nil, 0
+            for _ = 1, 8 do
+                if budget then budget() end
+                pitch = math.clamp(pitch, minimum or math.rad(-10), maximum or math.rad(70))
+                local direction = CFrame.Angles(0, yaw, 0) * forward
+                local velocity = (direction * math.cos(pitch) + Vector3.yAxis * math.sin(pitch)) * speed
+                local spin = flight.spinFrom(direction, side, back)
+                local simulation = flight.simulate(from, velocity, spin, 0, params, ground,
+                    math.min(range / math.max(speed, 1) * 3 + 0.5, 12), stop)
+                local t, ey, ez = native.missAt(simulation, from, target)
+                if not t then break end
+                local miss = math.sqrt(ey * ey + ez * ez)
+                if not best or miss < best.miss then
+                    unchanged = 0
+                    best = {velocity = velocity, spin = spin, time = t, miss = miss}
+                else unchanged += 1 end
+                if miss < 0.05 or unchanged >= 2 then break end
+                pitch += ey / math.max(range, 1) * 0.9
+                yaw -= ez / math.max(range, 1) * 0.9
+            end
+            if best and best.miss <= 1.1 then result = best end
+        end
+        if not result then
+            stats.cold += 1
+            local flat = (target - from) * Vector3.new(1, 0, 1)
+            local range = flat.Magnitude
+            local forward = if range > 0.001 then flat / range else Vector3.new(0, 0, -1)
+            local stop = {from = from, dir = forward, dist = range}
+            local travel = range / math.max(speed, 1)
+            local pitch = math.atan2(target.Y - from.Y + params.gravity * 0.5 * travel * travel, math.max(range, 1))
+            local yaw = 0
+            -- Preserve the native eight-step update; call this clone's simulator so its budget applies.
+            for _ = 1, 8 do
+                if budget then budget() end
+                pitch = math.clamp(pitch, minimum or math.rad(-10), maximum or math.rad(70))
+                local direction = CFrame.Angles(0, yaw, 0) * forward
+                local velocity = (direction * math.cos(pitch) + Vector3.yAxis * math.sin(pitch)) * speed
+                local spin = flight.spinFrom(direction, side, back)
+                local simulation = flight.simulate(from, velocity, spin, 0, params, ground,
+                    math.min(travel * 3 + 0.5, 12), stop)
+                local time, ey, ez = native.missAt(simulation, from, target)
+                if time then
+                    local miss = math.sqrt(ey * ey + ez * ez)
+                    if not result or miss < result.miss then result = {velocity = velocity, spin = spin, time = time, miss = miss} end
+                    if miss < 0.05 then break end
+                    pitch += ey / math.max(range, 1) * 0.9
+                    yaw -= ez / math.max(range, 1) * 0.9
+                else
+                    if not result or result.time ~= result.time then
+                        result = {velocity = velocity, spin = spin, time = math.huge, miss = math.huge}
+                    end
+                    pitch = math.min(pitch + math.rad(8), maximum or math.rad(70))
+                end
+            end
+            if budget then budget() end
+
+        end
+        if finite(result.time) and result.time > 0 and finite(result.miss) and result.miss <= 1.1 then
+            if not cache[key] then sharedFlightCount += 1 end
+            if sharedFlightCount > 96 then table.clear(cache); sharedFlightCount = 1 end
+            result.from, result.at = from, os.clock()
+            cache[key] = result
+        end
+        return result.velocity, result.spin, result.time, result.miss
+    end
+    flight.memoStats = stats
+    return flight
+end
+
+local shotSlice = os.clock()
+local function shotBudget()
+    if not S.busy or not S.shotPlanning then return end
+    if not life.alive() then error("Hub unloaded", 0) end
+    local at = os.clock()
+    if at - shotSlice >= 0.006 then
+        S.shotWorkSliceMs = math.max(S.shotWorkSliceMs or 0, (at - shotSlice) * 1000)
+        Run.Heartbeat:Wait()
+        shotSlice = os.clock()
+    end
+end
+local ShotFlight = makeMemoFlight(Flight, shotBudget)
+S.shotPhysics = ShotFlight
+
 
 local function makeShotPlanner(Flight, budget)
     local function validVector(value)
@@ -562,7 +688,7 @@ local function makeShotPlanner(Flight, budget)
         local closeRange = startDepth >= -radius
         local solveX = if closeRange then goal.x + goal.out * (radius + 0.25) else goal.x
         local aim = Vector3.new(solveX, target.Y, target.Z)
-        local best, bestError
+        local best, bestError, blockedBest, blockedError
         for _ = 1, attempts or 3 do
             local velocity, spin, flightTime, miss = Flight.solve(sample.from, aim, speed, side, back, params, groundY, math.rad(70))
             if not finite(flightTime) or flightTime <= 0 or not finite(miss)
@@ -579,15 +705,20 @@ local function makeShotPlanner(Flight, budget)
                 local crossing = if closeRange then passage.position else passage.centre or passage.position
                 local placementError = Vector2.new(crossing.Y - target.Y, crossing.Z - target.Z).Magnitude
                 if (miss <= 1.1 or placementError <= 1.1) and (not bestError or placementError < bestError)
-                    and clearsFrames(simulation, passage, context) then
-                    bestError = placementError
-                    best = {
+                    then
+                    local clear = clearsFrames(simulation, passage, context)
+                    local candidate = {
                         target = target, aim = aim, family = family, velocity = velocity, spin = spin,
                         flightTime = passage.time, miss = placementError, solverMiss = miss, sample = sample, passage = passage,
                         simulation = simulation, side = side, back = back, speed = speed, goal = goal,
                         physicsParams = if type(params) == "table" then table.clone(params) else nil,
                         groundY = groundY,
                     }
+                    if clear then bestError, best = placementError, candidate
+                    elseif not blockedError or placementError < blockedError then
+                        candidate.fallback, candidate.nativeAim, candidate.goalRouteClear = true, true, false
+                        blockedError, blockedBest = placementError, candidate
+                    end
                 end
                 if placementError <= 0.35 then break end
                 shiftY, shiftZ = target.Y - crossing.Y, target.Z - crossing.Z
@@ -599,14 +730,54 @@ local function makeShotPlanner(Flight, budget)
             if (nextAim - aim).Magnitude < 0.01 then break end
             aim = nextAim
         end
-        return best
+        return best, blockedBest
     end
+
+    -- A failed goal search must not turn an otherwise valid kick into a possession error.
+    -- The fallback uses the native family's launch range and simulates the resulting kick.
+    local function fallbackShot(sample, target, goal, familyName, speed, side, back, context)
+        speed, side, back = constrainInputs(familyName, sample.from, target, speed, side, back)
+        local family = Families[familyName]
+        if not speed or not family or not validVector(sample.from) or not validVector(target) then return nil end
+        context = context or physicsContext(sample)
+        local delta = target - sample.from
+        local flat = delta * Vector3.new(1, 0, 1)
+        if flat.Magnitude < 0.001 then return nil end
+        local direction = flat.Unit
+        local travel = flat.Magnitude / speed
+        local launch = family.launch or {0, math.rad(12)}
+        local loft = family.loftLaunch or launch
+        local pitch = math.clamp(math.atan2(delta.Y + context.params.gravity * travel * travel * 0.5,
+            flat.Magnitude), launch[1], loft[2])
+        local velocity = (direction * math.cos(pitch) + Vector3.yAxis * math.sin(pitch)) * speed
+        local spin = Flight.spinFrom(direction, side, back)
+        velocity, spin = KickRules.checkStrike(familyName, velocity, spin)
+        if not validVector(velocity) or not validVector(spin) then return nil end
+        local duration = math.clamp(travel * 2 + 1, 2, 10)
+        local simulation = Flight.simulate(sample.from, velocity, spin, 0, context.params, context.groundY, duration)
+        if not simulation or simulation.n < 2 then return nil end
+        local arrival, ey, ez = Flight.missAt(simulation, sample.from, target)
+        local passage = goalPassage(simulation, goal, goal.radius or sample.ball.Size.X * 0.5)
+        local flightTime = if passage then passage.time elseif finite(arrival) and arrival > 0 then arrival
+            else (simulation.n - 1) * Flight.STEP
+        local miss = if finite(arrival) and finite(ey) and finite(ez) then math.sqrt(ey * ey + ez * ez)
+            else (simulation.pos[simulation.n] - target).Magnitude
+        return {
+            target = target, aim = target, family = familyName, velocity = velocity, spin = spin,
+            flightTime = flightTime, miss = miss, solverMiss = miss, sample = sample,
+            passage = passage or {valid = false, time = flightTime, margin = -goal.width},
+            simulation = simulation, side = side, back = back, speed = speed, goal = goal,
+            physicsParams = table.clone(context.params), groundY = context.groundY,
+            fallback = true, goalRouteClear = false,
+        }
+    end
+
 
     local function refitShot(sample, plan)
         local goal = mouth(sample.ball)
         if not goal or not sameParams(plan.goal, goal) then return nil end
         local context = physicsContext(sample)
-        if sample.ball == plan.sample.ball and sample.pid == plan.sample.pid
+        if not plan.fallback and sample.ball == plan.sample.ball and sample.pid == plan.sample.pid
             and sample.from == plan.sample.from and context.groundY == plan.groundY
             and sameParams(plan.physicsParams, context.params)
             and clearsFrames(plan.simulation, plan.passage, context) then
@@ -614,7 +785,10 @@ local function makeShotPlanner(Flight, budget)
             refreshed.sample = sample
             return refreshed
         end
-        return fitShot(sample, plan.target, plan.goal, plan.family, plan.speed, plan.side, plan.back, nil, context)
+        local fitted, blocked = fitShot(sample, plan.target, plan.goal, plan.family, plan.speed, plan.side, plan.back, nil, context)
+        local refreshed = fitted or blocked or fallbackShot(sample, plan.target, plan.goal, plan.family, plan.speed, plan.side, plan.back, context)
+        if refreshed then refreshed.quick = plan.quick end
+        return refreshed
     end
 
     local function clearanceScore(plan, bodies)
@@ -645,7 +819,7 @@ local function makeShotPlanner(Flight, budget)
     end
 
     local previewChoice
-    local function calculate(sample, preview, configuration)
+    local function calculate(sample, preview, configuration, urgent)
         local options = configuration or cfg
         local goal = mouth(sample.ball)
         if not goal then return nil, "No opponent goal is loaded" end
@@ -656,8 +830,8 @@ local function makeShotPlanner(Flight, budget)
             return nil, "Ball is already behind the goal line"
         end
         local target, ranked = targetFor(goal, sample.from, options)
-        local points = ranked or {target}
-        if not preview and options.corner == "Auto" then
+        local points = if urgent then {target} else ranked or {target}
+        if not urgent and not preview and options.corner == "Auto" then
             table.insert(points, Vector3.new(goal.x, (goal.ground + goal.top) / 2, goal.z))
         end
         local key = choiceKey(options)
@@ -669,30 +843,38 @@ local function makeShotPlanner(Flight, budget)
         end
         local bodies = if preview then {} else opponents(true)
         local context = physicsContext(sample)
-        local best, bestScore
+        local best, bestScore, blockedBest, blockedScore
         for _, point in ipairs(points) do
             local family, speed, side, back = profile(options.style, sample.from, point, options)
             if preferredSide ~= nil then side = preferredSide end
             local directions = {side}
-            if not preview and options.curve == "Automatic" and side ~= 0 then table.insert(directions, -side) end
+            if not urgent and not preview and options.curve == "Automatic" and side ~= 0 then table.insert(directions, -side) end
             for _, chosenSide in ipairs(directions) do
-                local plan = fitShot(sample, point, goal, family, speed, chosenSide, back, if preview then 1 else 3, context)
+                local plan, blocked = fitShot(sample, point, goal, family, speed, chosenSide, back, if preview then 1 else 3, context)
+                if blocked then
+                    local score = if urgent then 0 else clearanceScore(blocked, bodies)
+                    if not blockedScore or score > blockedScore then blockedBest, blockedScore = blocked, score end
+                end
                 if plan then
-                    local score = clearanceScore(plan, bodies)
+                    local score = if urgent then 0 else clearanceScore(plan, bodies)
                     if not bestScore or score > bestScore then best, bestScore = plan, score end
                 end
             end
         end
 
-        if not preview and not best and options.curve == "Automatic" and (options.style == "Power" or options.style == "Laced" or options.style == "Knuckleball (low spin)") then
+        if not urgent and not preview and not best and options.curve == "Automatic" and (options.style == "Power" or options.style == "Laced" or options.style == "Knuckleball (low spin)") then
             local amounts = if options.style == "Knuckleball (low spin)" then {8} else {12, 30}
             for _, amount in ipairs(amounts) do
                 for _, point in ipairs(points) do
                     local family, speed, _, back = profile(options.style, sample.from, point, options)
                     for _, side in ipairs({amount, -amount}) do
-                        local plan = fitShot(sample, point, goal, family, speed, side, back, nil, context)
+                        local plan, blocked = fitShot(sample, point, goal, family, speed, side, back, nil, context)
+                        if blocked then
+                            local score = if urgent then 0 else clearanceScore(blocked, bodies)
+                            if not blockedScore or score > blockedScore then blockedBest, blockedScore = blocked, score end
+                        end
                         if plan then
-                            local score = clearanceScore(plan, bodies)
+                            local score = if urgent then 0 else clearanceScore(plan, bodies)
                             if not bestScore or score > bestScore then best, bestScore = plan, score end
                         end
                     end
@@ -700,15 +882,26 @@ local function makeShotPlanner(Flight, budget)
                 if best then break end
             end
         end
+        best = best or blockedBest
+        if not best then
+            local family, speed, side, back = profile(options.style, sample.from, target, options)
+            best = fallbackShot(sample, target, goal, family, speed, side, back, context)
+        end
         if best and not preview and not configuration then previewChoice = {target = best.target, key = key, out = goal.out, side = best.side} end
-        return best, if best then nil else "No clear route through the goal at this power; move closer or change technique"
+        return best, if best then nil else "No valid kick could be prepared"
     end
 
-    return calculate, refitShot
+    local function quickCalculate(sample, configuration)
+        local plan, reason = calculate(sample, false, configuration, true)
+        if plan then plan.quick = true end
+        return plan, reason
+    end
+    return calculate, refitShot, quickCalculate
 end
 
-local calculate, refitShot = makeShotPlanner(Flight)
+local calculate, refitShot, quickCalculate = makeShotPlanner(ShotFlight, shotBudget)
 S.calculate = calculate
+S.quickCalculate = quickCalculate
 S.goalPassage = goalPassage
 function S.planAt(position, options)
     local ball = Ball.getBall()
@@ -748,7 +941,7 @@ local function trackShot(plan, before, style, motion)
         trackingVersion = "0.3",
         expectedTime = plan.sample.time,
         passageMargin = plan.passage.margin, planningVersion = "0.4",
-        solverMiss = plan.solverMiss,
+        solverMiss = plan.solverMiss, fallback = plan.fallback == true,
         plannedSpeed = plan.speed, releaseSpeed = plan.velocity.Magnitude,
         side = plan.side, spin = tostring(plan.spin), spinMagnitude = plan.spin.Magnitude,
         samples = {},
@@ -764,6 +957,7 @@ local function trackShot(plan, before, style, motion)
     if #S.shots > 30 then table.remove(S.shots, 1) end
     S.lastShot = entry
     S.lastShotBall = plan.sample.ball
+    S.lastShotPlan = plan
     task.spawn(function()
         local finishAt = os.clock() + math.clamp(plan.flightTime + 3.5, 4, 12)
         local b = plan.sample.ball
@@ -788,7 +982,6 @@ local function trackShot(plan, before, style, motion)
             if entry.goalConfirmed then
                 entry.result = "Goal confirmed"
                 if S.lastShot == entry and not S.busy then S.status = "Goal confirmed | " .. entry.style end
-                notify("Goal", entry.style .. " scored.")
                 return
             end
             if #entry.samples < 50 then
@@ -855,58 +1048,559 @@ Run:BindToRenderStep(motionRenderName, Enum.RenderPriority.Camera.Value - 2, fun
     motion.animator.kick = motion.spec
 end)
 life.onCleanup(function() Run:UnbindFromRenderStep(motionRenderName) end)
-local function beginKickMotion(sample, plan)
-    local character = player.Character
+local nativeKickPlanner
+local nativeKickRoot
+local function kickId(characterRoot)
+    if nativeKickRoot ~= characterRoot then
+        nativeKickPlanner, nativeKickRoot = nil, characterRoot
+        for _, fn in ipairs(filtergc("function", {Name = "planKick"}, false)) do
+            if debug.info(fn, "s"):find("KickClient", 1, true) then
+                local okRoot, capturedRoot = pcall(debug.getupvalue, fn, 2)
+                local okCounter, counter = pcall(debug.getupvalue, fn, 14)
+                if okRoot and capturedRoot == characterRoot and okCounter and finite(counter) then
+                    nativeKickPlanner = fn
+                    break
+                end
+            end
+        end
+    end
+    if nativeKickPlanner then
+        local counter = debug.getupvalue(nativeKickPlanner, 14)
+        if finite(counter) and counter >= 0 and counter % 1 == 0 then
+            debug.setupvalue(nativeKickPlanner, 14, counter + 1)
+            return counter + 1
+        end
+    end
+    env.__PoopSoccerKickSerial = (env.__PoopSoccerKickSerial or 0) + 1
+    return env.__PoopSoccerKickSerial
+end
+local function beginKickMotion(sample, plan, adjust)
+    local character, r = player.Character, root()
     local animator = character and Mannequin.getAnimator(character)
-    local r = root()
     local family = Families[plan.family]
-    if not animator or not r or not family or character:GetAttribute("BodyState") ~= "Animated" then return nil end
-    cancelKickMotion("Replaced")
-    local lead = math.clamp(math.max((family.plantAt or 0.12) + 0.17, (family.swing or 0.08) + 0.2), 0.28, 0.4)
-    local contactAt = now() + lead
-    local contact = if sample.state then Path.sample(sample.state.seg, contactAt, sample.state.P) else Ball.freeSample(contactAt)
-    if not contact or contact == Vector3.zero then contact = sample.from end
+    local manager = character and character:FindFirstChildOfClass("ControllerManager")
+    local groundController = manager and manager:FindFirstChild("GroundController")
+    if not animator or not r or not family or not manager or not groundController
+        or not animator.legs or character:GetAttribute("BodyState") ~= "Animated" then
+        return nil, nil, "Wait until standing to kick"
+    end
+    local direction = plan.velocity * Vector3.new(1, 0, 1)
+    if direction.Magnitude < 0.01 then return nil, nil, "No kick direction" end
+    direction = direction.Unit
+    local velocity = r.AssemblyLinearVelocity * Vector3.new(1, 0, 1)
+    local facing = r.CFrame.LookVector * Vector3.new(1, 0, 1)
+    if facing.Magnitude < 0.01 then facing = direction else facing = facing.Unit end
+    local function ballAt(at)
+        if sample.state then return Path.sample(sample.state.seg, at, sample.state.P) end
+        return Ball.freeSample(at)
+    end
+    local feet = {}
+    for index = 1, 2 do
+        feet[index] = {planted = animator.legs[index].planted, ground = animator.legs[index].ground}
+    end
+    local footPlan = KickPlan.find({
+        strongFoot = 2, prompt = true, now = now(), pos = r.Position * Vector3.new(1, 0, 1),
+        vel = velocity, facing = facing,
+        target = manager.MovingDirection * Vector3.new(1, 0, 1) * manager.BaseMoveSpeed,
+        topSpeed = manager.BaseMoveSpeed, accelTime = groundController.AccelerationTime,
+        decelTime = groundController.DecelerationTime,
+        gait = {active = animator.gaitActive, phase = animator.phase, freq = animator.freq,
+            beta = animator.beta, legs = animator.legs},
+        feet = feet, ballAt = ballAt, aimDir = direction, family = family,
+    })
+    if not footPlan then return nil, nil, "Move the ball into kicking reach" end
+    local contactAt, contact = footPlan.t, footPlan.ball
+    if not finite(contactAt) or typeof(contact) ~= "Vector3" then return nil, nil, "Kick planner is not ready" end
     if (contact - plan.sample.from).Magnitude > 0.1 then
-        local predicted = {ball = sample.ball, from = contact, time = contactAt, state = sample.state, pid = sample.pid}
-        local adjusted = refitShot(predicted, plan)
-        if not adjusted then return nil, nil, "No valid shot from the predicted contact position" end
+        local adjusted = (adjust or refitShot)({ball = sample.ball, from = contact, time = contactAt,
+            state = sample.state, pid = sample.pid}, plan)
+        if not adjusted then return nil, nil, "No valid shot from the contact position" end
         plan = adjusted
+        local flat = plan.velocity * Vector3.new(1, 0, 1)
+        if flat.Magnitude > 0.01 then direction = flat.Unit end
     end
     local remaining = contactAt - now()
-    if remaining <= (family.plantAt or 0.12) then
-        return nil, nil, "Shot calculation exceeded the windup; try F again"
-    end
+    if remaining <= 0.035 then return nil, nil, "Kick timing changed; try again" end
     local current = ballSample()
     if player.Character ~= character or not current or current.ball ~= sample.ball or current.pid ~= sample.pid then
         return nil, nil, "Possession changed before the kick"
     end
-    local direction = plan.velocity * Vector3.new(1, 0, 1)
-    if direction.Magnitude < 0.01 then direction = r.CFrame.LookVector * Vector3.new(1, 0, 1) end
-    direction = direction.Unit
-    local leg = if r.CFrame:PointToObjectSpace(contact).X < -0.4 then 1 else 2
-    local ground = Ball.groundBallY(contact) - (plan.goal.radius or 0.84)
-    local _, plant, plantYaw = KickPlan.spots(contact, direction, leg, family, ground, 1, r.CFrame.LookVector)
-    env.__PoopSoccerKickId = (env.__PoopSoccerKickId or 1000000) + 1
-    local id = env.__PoopSoccerKickId
-    local plantAt = family.plantAt or 0.12
-    local spec = {id = id, leg = leg, at = remaining, ball = contact, dir = direction, family = family,
-        power = 1, plant = plant, plantYaw = plantYaw, plantAt = plantAt}
+    cancelKickMotion("Replaced")
+    local id = kickId(r)
+    local plantAt = footPlan.plantAt or family.plantAt
+    local spec = {id = id, leg = footPlan.leg, at = remaining, ball = contact, dir = direction,
+        family = family, power = 1, plant = footPlan.plant, plantYaw = footPlan.plantYaw, plantAt = plantAt}
     local motion = {id = id, character = character, animator = animator, spec = spec, contactAt = contactAt,
         requestedAt = now(), pid = sample.pid, family = plan.family, relayed = false, released = false,
-        recoveryDuration = math.clamp((family.swing or 0.08) + 0.12, 0.16, 0.3),
-        status = "Kick motion sent | checking server relay"}
-    kickMotion = motion
-    S.lastKickMotion = motion
-    if sample.state then Dribble.holdTouches(contactAt + 0.12) end
+        nativePlan = true, recoveryDuration = math.clamp((family.swing or 0.08) + 0.12, 0.16, 0.3),
+        status = "Kick motion sent"}
+    kickMotion, S.lastKickMotion = motion, motion
+    local shift = 0
+    if sample.state then Dribble.holdTouches(contactAt + 0.12)
+    else
+        if Ball.shiftWhen then shift = Ball.shiftWhen(contactAt) end
+        Dribble.holdFree(contactAt + shift + 0.12)
+    end
     animator.kick = spec
-    kickPlanRemote:FireServer({id = id, leg = leg, t = contactAt, shift = 0, ball = contact, dir = direction,
-        family = plan.family, power = 1, plant = plant, plantYaw = plantYaw, plantAt = plantAt,
+    kickPlanRemote:FireServer({id = id, leg = footPlan.leg, t = contactAt, shift = shift,
+        ball = contact, dir = direction, family = plan.family, power = 1,
+        plant = footPlan.plant, plantYaw = footPlan.plantYaw, plantAt = plantAt,
         vel = plan.velocity, spin = plan.spin or Vector3.zero})
     return motion, plan
 end
+
+local DribbleMotion = (function()
+    local M: any = {enabled = true, planned = 0, accepted = 0}
+    local plannerModule = module(gameModules.Dribble, "TouchPlanner")
+    local plannerClass = plannerModule.Planner
+    local nativeContact = plannerClass._contact
+    local cachedState
+    life.connect(Run.Heartbeat, function()
+        cachedState = if M.enabled and not S.busy and not (S.mouseBall and S.mouseBall.active) then ownState() else nil
+        local ball = Ball.getBall()
+        local c = player.Character
+        if not ball or not c or ball:GetAttribute("Possessor") ~= c:GetAttribute("DribbleId") then return end
+        local encoded = ball:GetAttribute("DribblePath")
+        if type(encoded) ~= "string" or encoded == M.lastEncoded then return end
+        M.lastEncoded = encoded
+        local ok, seg = pcall(Path.decode, encoded)
+        if ok and seg and seg.part == "Inside" and M.lastPlan and now() - M.lastPlan.at < 1 then
+            M.accepted += 1
+            M.lastReceipt = {at = now(), leg = seg.leg, part = seg.part, encoded = encoded}
+        end
+    end)
+    life.override(plannerClass, "_contact", function(self, ctx, motion, swing, direction)
+        if not M.enabled or not cachedState or cachedState.planner ~= self or direction ~= nil
+            or S.busy or cfg.ballGlue or cfg.ballOrbit or cfg.freezeBall
+            or Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+            or self.reverse or self.cutSince or not ctx.gait or not ctx.gait.active
+            or not ctx.vel or Vector3.new(ctx.vel.X, 0, ctx.vel.Z).Magnitude < 8 then
+            return nativeContact(self, ctx, motion, swing, direction)
+        end
+        -- Author an alternating inside-foot pattern through real native ball contacts.
+        -- Every third touch stays a laces push. Native gait, reach checks and the server
+        -- path remain responsible for both local and remote foot animation.
+        if (self.count or 0) % 3 == 2 then return nativeContact(self, ctx, motion, swing, direction) end
+        local facing = ctx.facing
+        local side = facing:Cross(Vector3.yAxis)
+        local sign = if swing.leg == 1 then 1 else -1
+        local inward = (facing * 0.82 + side * (0.57 * sign)).Unit
+        local point, bodyFacing, part = nativeContact(self, ctx, motion, swing, inward)
+        if part == "Inside" then
+            M.planned += 1
+            M.lastPlan = {at = now(), leg = swing.leg, point = point, part = part}
+        end
+        return point, bodyFacing, part
+    end)
+    return M
+end)()
+S.dribbleMotion = DribbleMotion
+
+
+local Fly = (function()
+    local M: any = {active = false}
+    local attachment, velocity, orientation, character, manager, priorController
+    local function clear()
+        if velocity then velocity:Destroy() end
+        if orientation then orientation:Destroy() end
+        if attachment then attachment:Destroy() end
+        if manager and manager.Parent and manager.ActiveController == nil and priorController and priorController.Parent == manager then
+            manager.ActiveController = priorController
+        end
+        attachment, velocity, orientation, character, manager, priorController = nil, nil, nil, nil, nil, nil
+        M.active = false
+    end
+    M.clear = clear
+    function M.setEnabled(enabled)
+        cfg.fly = enabled == true
+        if not cfg.fly then clear() end
+    end
+    local nativeShape = Mannequin.shapeMove
+    life.override(Mannequin, "shapeMove", function(input)
+        if cfg.fly and M.active then return Vector3.zero end
+        return nativeShape(input)
+    end)
+    local replay = module(client, "InstantReplay")
+    life.connect(Run.PreSimulation, function()
+        local c, r = player.Character, root()
+        if not cfg.fly or not c or not r or r.Anchored or replay.playing() then clear(); return end
+        if character ~= c then
+            clear()
+            character = c
+            manager = c:FindFirstChildOfClass("ControllerManager")
+            priorController = manager and manager.ActiveController
+            attachment = Instance.new("Attachment")
+            attachment.Name = "PoopSoccerFly"
+            attachment.Parent = r
+            velocity = Instance.new("LinearVelocity")
+            velocity.Name = "PoopSoccerFlyVelocity"
+            velocity.Attachment0 = attachment
+            velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+            velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+            velocity.ForceLimitsEnabled = false
+            velocity.VectorVelocity = Vector3.zero
+            velocity.Parent = r
+            orientation = Instance.new("AlignOrientation")
+            orientation.Name = "PoopSoccerFlyFacing"
+            orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+            orientation.Attachment0 = attachment
+            orientation.MaxTorque = math.huge
+            orientation.Responsiveness = 25
+            orientation.RigidityEnabled = false
+            orientation.Parent = r
+            M.active = true
+        end
+        if manager then manager.ActiveController = nil end
+        local camera = workspace.CurrentCamera
+        local direction = Vector3.zero
+        if camera then
+            local look = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
+            if look.Magnitude > 0.001 then orientation.CFrame = CFrame.lookAt(Vector3.zero, look.Unit) end
+            if not Input:GetFocusedTextBox() and not GuiService.MenuIsOpen then
+                local x = (if Input:IsKeyDown(Enum.KeyCode.D) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
+                local z = (if Input:IsKeyDown(Enum.KeyCode.W) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
+                local y = (if Input:IsKeyDown(Enum.KeyCode.Space) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.LeftShift) then 1 else 0)
+                direction = camera.CFrame.RightVector * x + camera.CFrame.LookVector * z + Vector3.yAxis * y
+                if direction.Magnitude > 1 then direction = direction.Unit end
+            end
+        end
+        velocity.VectorVelocity = direction * cfg.flySpeed
+        M.velocity = velocity.VectorVelocity
+    end)
+    life.connect(player.CharacterRemoving, clear)
+    life.onCleanup(clear)
+    return M
+end)()
+S.fly = Fly
+
+
+local FirstPerson = (function()
+    local M: any = {requested = previous and previous.firstPerson and previous.firstPerson.requested == true or false, active = false, frames = 0}
+    local camera = module(client, "GameCamera")
+    local replay = module(client, "InstantReplay")
+    local nativeInput
+    for _, fn in filtergc("function", {Constants = {"MouseMovement"}}, false) do
+        if debug.info(fn, "s"):match("%.GameCamera$")
+            and type(debug.getupvalue(fn, 3)) == "number"
+            and type(debug.getupvalue(fn, 5)) == "number"
+            and type(debug.getupvalue(fn, 6)) == "number"
+            and typeof(debug.getupvalue(fn, 7)) == "Vector2" then
+            nativeInput = fn
+            break
+        end
+    end
+    M.installed = nativeInput ~= nil
+    local saved = {}
+    local character, head, eye, previousLock
+    local savedFov, lastFov
+    local ballOutline = Instance.new("Highlight")
+    ballOutline.Name = "PoopSoccerBallOutline"
+    ballOutline.FillTransparency = 1
+    ballOutline.OutlineColor = Color3.fromRGB(245, 247, 246)
+    ballOutline.OutlineTransparency = 0.35
+    ballOutline.DepthMode = Enum.HighlightDepthMode.Occluded
+    ballOutline.Enabled = false
+    ballOutline.Parent = workspace
+    local restoreCamera
+    local function restoreBody()
+        for part, value in saved do
+            if part.Parent then part.LocalTransparencyModifier = value end
+        end
+        table.clear(saved)
+        character, head, eye = nil, nil, nil
+        M.lean, M.bob = nil, nil
+    end
+    local function leave()
+        if not M.active then return end
+        M.active = false
+        ballOutline.Enabled = false
+        local currentCamera = workspace.CurrentCamera
+        if savedFov and currentCamera and lastFov and math.abs(currentCamera.FieldOfView - lastFov) < 0.1 then
+            currentCamera.FieldOfView = savedFov
+        end
+        savedFov, lastFov = nil, nil
+        restoreBody()
+        if previousLock ~= nil then camera.setLocked(previousLock) end
+        previousLock = nil
+    end
+    function M.setEnabled(enabled)
+        M.requested = enabled == true and M.installed
+        if not M.requested then leave() end
+    end
+    local function menuOpen()
+        if GuiService.MenuIsOpen or Input:GetFocusedTextBox() then return true end
+        local window = S.window
+        local gui = window and window.Gui
+        if not gui or not gui.Enabled then return false end
+        -- The collapsed launcher stays clickable; only the expanded menu releases the mouse.
+        for _, child in gui:GetChildren() do
+            if child:IsA("Frame") and child.Visible and child.AbsoluteSize.X > 350
+                and child.AbsoluteSize.Y > 150 then return true end
+        end
+        return false
+    end
+    local function prepareBody(c)
+        if character == c then return end
+        restoreBody()
+        character = c
+        head = c:FindFirstChild("Head")
+        for _, part in c:GetDescendants() do
+            if part:IsA("BasePart") or part:IsA("Decal") then
+                saved[part] = part.LocalTransparencyModifier
+            end
+        end
+    end
+    local function showBody(yaw, pitch, r)
+        local look = r.CFrame.LookVector
+        local bodyYaw = math.atan2(-look.X, -look.Z)
+        local facing = math.abs((yaw - bodyYaw + math.pi) % (2 * math.pi) - math.pi)
+        for part in saved do
+            if part.Parent then
+                local hidden = part == head or (head and part:IsDescendantOf(head))
+                    or (part.Name == "SkinLook" and part.Parent and part.Parent.Name == "Chest")
+                    or part:FindFirstAncestorOfClass("Accessory") ~= nil
+                if pitch < -0.35 and facing < 0.65 and part.Parent
+                    and (part.Parent.Name == "LeftUpperArm" or part.Parent.Name == "RightUpperArm") then hidden = true end
+                local value = if hidden then 1 else 0
+                if part.LocalTransparencyModifier ~= value then part.LocalTransparencyModifier = value end
+            end
+        end
+    end
+    local function view(native, dt)
+        if not M.requested or not life.alive() then leave(); return native end
+        local c = player.Character
+        local r = c and c:FindFirstChild("Root")
+        local an = c and Mannequin.getAnimator(c)
+        if not r or not an or an.physical or c:GetAttribute("BodyState") ~= "Animated"
+            or replay.playing() or camera.isVR() then leave(); return native end
+        if not M.active then
+            previousLock = camera.isLocked()
+            savedFov = workspace.CurrentCamera.FieldOfView
+            M.active = true
+        end
+        prepareBody(c)
+        if not head or not head:IsA("BasePart") then leave(); return native end
+        local unlocked = menuOpen()
+        if camera.isLocked() == unlocked then camera.setLocked(not unlocked) end
+        if unlocked then
+            Input.MouseBehavior = Enum.MouseBehavior.Default
+            Input.MouseIconEnabled = true
+        else
+            Input.MouseBehavior = Enum.MouseBehavior.LockCenter
+            Input.MouseIconEnabled = false
+        end
+        local yaw = debug.getupvalue(nativeInput, 3)
+        local pitch = debug.getupvalue(nativeInput, 5)
+        local rotation = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+        local restHead = an.skeleton and an.skeleton.rest and an.skeleton.rest.Head
+        local height = if typeof(restHead) == "CFrame" then restHead.Y else 2.72
+        local renderedRoot = r.Position + (an.visualOffset or Vector3.zero)
+        local bodyFrame = CFrame.new(renderedRoot) * r.CFrame.Rotation
+        local base = renderedRoot
+            + Vector3.new(0, height + head.Size.Y * 0.12, 0)
+        -- Use the stable controller position, with only a small amount of native gait bob.
+        -- Full animated head translation puts the camera through the collar while running.
+        local bob = math.clamp(head.Position.Y + head.Size.Y * 0.12 - base.Y, -0.3, 0.3) * 0.18
+        M.bob = (M.bob or bob) + (bob - (M.bob or bob)) * (1 - math.exp(-math.min(dt, 0.1) * 14))
+        local relative = bodyFrame:PointToObjectSpace(head.Position)
+        local lean = Vector3.new(relative.X, 0, relative.Z)
+        M.lean = if not M.lean then lean else M.lean:Lerp(lean, 1 - math.exp(-math.min(dt, 0.1) * 28))
+        -- Follow the rendered body's forward lean, without lagging behind world movement.
+        eye = base + r.CFrame:VectorToWorldSpace(M.lean) + Vector3.new(0, M.bob, 0)
+            + r.CFrame.LookVector * 0.5
+        showBody(yaw, pitch, r)
+        local currentCamera = workspace.CurrentCamera
+        local targetFov = math.min(90, savedFov + 12)
+        currentCamera.FieldOfView += (targetFov - currentCamera.FieldOfView) * (1 - math.exp(-math.min(dt, 0.1) * 12))
+        lastFov = currentCamera.FieldOfView
+        local renderedBall = workspace:FindFirstChild("BallView")
+        ballOutline.Adornee = renderedBall
+        ballOutline.Enabled = renderedBall ~= nil and renderedBall:IsA("BasePart")
+            and renderedBall.LocalTransparencyModifier < 0.99 and (renderedBall.Position - eye).Magnitude < 30
+        M.frames += 1
+        M.eye, M.yaw, M.pitch = eye, yaw, pitch
+        M.forwardOffset = (eye - head.Position):Dot(r.CFrame.LookVector)
+        return CFrame.new(eye) * rotation
+    end
+    local renderName = "PoopSoccerFirstPerson"
+    Run:BindToRenderStep(renderName, Enum.RenderPriority.Camera.Value - 1, function()
+        if not M.installed then return end
+        if not M.requested then leave() end
+        -- Replays/cinematics can own the native override, and receive priority.
+        if camera.override == nil then
+            if restoreCamera then restoreCamera() end
+            restoreCamera = life.override(camera, "override", view)
+        elseif camera.override ~= view then leave() end
+    end)
+    life.connect(Input.InputChanged, function(input, processed)
+        if processed or input.UserInputType ~= Enum.UserInputType.MouseWheel or menuOpen()
+            or replay.playing() or camera.isVR() or not nativeInput then return end
+        if input.Position.Z < 0 then M.setEnabled(false)
+        elseif input.Position.Z > 0 then
+            task.defer(function()
+                if life.alive() and debug.getupvalue(nativeInput, 6) <= 8.01 then M.setEnabled(true) end
+            end)
+        end
+    end)
+    life.connect(player.CharacterRemoving, function() leave() end)
+    life.onCleanup(function()
+        leave()
+        restoreBody()
+        ballOutline:Destroy()
+        Run:UnbindFromRenderStep(renderName)
+    end)
+    return M
+end)()
+S.firstPerson = FirstPerson
+
+
+local manualKickSerial = 0
+life.connect(Input.InputBegan, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then manualKickSerial += 1 end
+end)
+
+local ShotMove = (function()
+    local M: any = {}
+    local skills = module(gameModules, "SkillMoves")
+    local playback = module(client:WaitForChild("SkillMoves"), "Playback")
+    local replay = module(client, "InstantReplay")
+    local endOwn
+    for _, fn in filtergc("function", {Name = "endOwn"}, false) do
+        if debug.info(fn, "s"):match("%.SkillMoves%.Playback$") then endOwn = fn; break end
+    end
+    local gestures = {
+        ["Ronaldo chop"] = {kind = "Flick", dir = "Right"},
+        ["Knock-on"] = {kind = "Flick", dir = "Up"},
+        ["La Croqueta"] = {kind = "Hold", dir = "Right"},
+        ["Cruyff turn"] = {kind = "Flick", dir = "Down"},
+        ["Elastico"] = {kind = "Elastico", dir = "Right"},
+        ["Step over"] = {kind = "Roll", half = "Top", dir = "Right"},
+        ["Roulette"] = {kind = "Roll", half = "Bottom", dir = "Right"},
+        ["Rainbow flick"] = {kind = "Rainbow"},
+        ["Fake step over"] = {kind = "Flick", dir = "Right"},
+    }
+    local function pending() return debug.getupvalue(playback.busy, 1) end
+    local function active() return debug.getupvalue(playback.busy, 2) end
+    function M.finish(reason)
+        local record = M.active
+        if not record then return end
+        record.reason = reason or record.reason
+        if playback.busy() and endOwn then
+            endOwn(Mannequin.getAnimator(record.character), true, true)
+        end
+        record.finishedAt = now()
+        M.last = record
+        M.active = nil
+    end
+    function M.run(selected, sample)
+        if selected == "None" then return true end
+        local gesture = gestures[selected]
+        if not gesture then return false, "Choose a move or None" end
+        if not endOwn then return false, "Skill playback is unavailable" end
+        if not sample.state then return false, "Take possession before doing a move" end
+        if playback.busy() then return false, "Finish your current move first" end
+        if cfg.freezeBall then return false, "Turn off Freeze loose ball before a move" end
+        local c, r = player.Character, root()
+        local an = c and Mannequin.getAnimator(c)
+        if not r or not an or an.physical or c:GetAttribute("BodyState") ~= "Animated" then return false, "Stand up before a move" end
+        local velocity = r.AssemblyLinearVelocity
+        local speed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
+        local standing = selected == "Fake step over"
+        if standing then
+            if speed >= skills.STAND_SPEED then return false, "Slow down for a fake step over" end
+        elseif speed < skills.MIN_SPEED or not an.gaitActive then
+            return false, "Dribble forward before doing this move"
+        end
+        gesture = table.clone(gesture)
+        if gesture.dir == "Right" then
+            local localBall = r.CFrame:PointToObjectSpace(sample.from)
+            gesture.dir = if localBall.X < 0 then "Left" else "Right"
+        end
+        local record: any = {selected = selected, character = c, ball = sample.ball, startedAt = now(), ownId = c:GetAttribute("DribbleId")}
+        M.active = record
+        local label = playback.request(gesture)
+        local readyUntil = now() + 0.35
+        while not label and life.alive() and now() < readyUntil do
+            if player.Character ~= c or Ball.getBall() ~= record.ball or not ownState()
+                or c:GetAttribute("BodyState") ~= "Animated" or replay.playing()
+                or Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then break end
+            Run.Heartbeat:Wait()
+            label = playback.request(gesture)
+        end
+        if not label then M.finish("Move unavailable"); return false, "The game cannot start that move yet; try again while dribbling" end
+        record.label = label
+        S.status = label
+        local began, completed = false, false
+        local previousAttribute = c:GetAttribute("SkillMove")
+        while life.alive() and now() - record.startedAt < 4.5 do
+            if player.Character ~= c or Ball.getBall() ~= sample.ball or c:GetAttribute("BodyState") ~= "Animated"
+                or replay.playing() or Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+                M.finish("Interrupted"); return false, "Move interrupted"
+            end
+            local owner = sample.ball:GetAttribute("Possessor")
+            if owner and owner ~= 0 and owner ~= record.ownId then
+                M.finish("Possession lost"); return false, "Another player took the ball"
+            end
+            local p, a = pending(), active()
+            if a and a.st then
+                began = true
+                local st = a.st
+                record.name, record.playAt, record.duration = st.play.name, st.play.t0, st.tr.duration
+                record.transitionAt = skills.chainAt(st.tr)
+                if st.side.release then record.transitionAt = math.max(record.transitionAt, st.side.release.t) end
+                for _, touch in st.side.touches do record.transitionAt = math.max(record.transitionAt, touch.t) end
+                record.tau = st.tau
+                record.acked = a.acked == true or record.acked
+                if st.tau >= record.transitionAt then
+                    completed = true
+                    -- Use the game's authored combo boundary after all of this move's touches.
+                    M.finish("Move completed")
+                    break
+                end
+            end
+            if c:GetAttribute("SkillMove") ~= previousAttribute then record.receipt = c:GetAttribute("SkillMove") end
+            if began and not p and not a and not playback.busy() then
+                completed = completed or (record.playAt and now() >= record.playAt + record.transitionAt - 0.04)
+                break
+            end
+            Run.Heartbeat:Wait()
+        end
+        if not completed then M.finish("Move did not complete"); return false, "Move interrupted" end
+        M.finish("Move completed")
+        return true
+    end
+    function M.perform(silent)
+        if not life.alive() or S.busy or cfg.shotMove == "None" then return false end
+        local sample, why = ballSample()
+        if not sample then
+            if not silent then notify("Move unavailable", why) end
+            return false
+        end
+        S.busy = true
+        local ok, moved, reason = pcall(M.run, cfg.shotMove, sample)
+        M.finish(if ok and moved then "Move completed" else "Move interrupted")
+        S.busy = false
+        S.status = if ok and moved then cfg.shotMove else (reason or "Move interrupted")
+        if not ok then M.error = tostring(moved) end
+        if (not ok or not moved) and not silent then notify("Move unavailable", S.status) end
+        return ok and moved == true
+    end
+    life.onCleanup(function() M.finish("Hub unloaded") end)
+    return M
+end)()
+S.shotMove = ShotMove
+
+
 function S.shoot(silent)
     if not life.alive() then return false end
     if S.busy or os.clock() - lastAction < 0.5 then return false end
+    if Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then return false end
+    if S.collisionHook then S.collisionHook.release("Shot") end
+    if S.mouseBall then S.mouseBall.releaseForAction("Shot") end
+    local actionAt = os.clock()
+    local manualAtStart = manualKickSerial
+    shotSlice = os.clock()
+    S.shotWorkSliceMs = 0
     S.busy = true
     local style = cfg.style
     local ok, sent, reason = pcall(function()
@@ -915,6 +1609,7 @@ function S.shoot(silent)
         local character = player.Character
         local function resample()
             if not life.alive() then return nil, "Hub unloaded" end
+            if manualKickSerial ~= manualAtStart then return nil, "Manual kick took over" end
             if player.Character ~= character then return nil, "Character changed; try F again" end
             local current, message = ballSample()
             if not current or current.ball ~= sample.ball or current.pid ~= sample.pid then
@@ -923,18 +1618,39 @@ function S.shoot(silent)
             return current
         end
 
-        local plan, whyPlan = calculate(sample)
+        S.shotPlanning = true
+        local preparationAt = os.clock()
+        local preview = S.previewVisual and S.previewVisual.preview
+        local plan, whyPlan
+        if preview and preview.key == choiceKey(cfg) and preview.character == character
+            and preview.ball == sample.ball and preview.pid == sample.pid and now() - preview.at <= 0.8
+            and (sample.from - preview.from).Magnitude <= 8 then
+            local cached = table.clone(preview.plan)
+            cached.quick = true
+            plan = refitShot(sample, cached)
+        end
+        local reused = plan ~= nil
+        if not plan then plan, whyPlan = quickCalculate(sample) end
+        S.shotPreparation = {reusedPreview = reused, workMs = (os.clock() - preparationAt) * 1000}
+        S.shotPlanning = false
         if not plan then return false, whyPlan end
         local windupSample, windupWhy = resample()
         if not windupSample then return false, windupWhy end
+        local motionAt = os.clock()
         local motion, motionPlan, motionWhy = beginKickMotion(windupSample, plan)
+        S.shotPreparation.motionPlanMs = (os.clock() - motionAt) * 1000
+        local contactWaitAt = os.clock()
         if motionWhy then return false, motionWhy end
         if motion then
             plan = motionPlan
             S.status = "Planting foot | " .. style
+            if S.previewVisual then
+                local pathOk, pathError = pcall(S.previewVisual.setWindup, plan, motion)
+                if not pathOk then S.guideError = tostring(pathError) end
+            end
             while life.alive() and now() < motion.contactAt do
                 if player.Character ~= motion.character or motion.character:GetAttribute("BodyState") ~= "Animated"
-                    or kickMotion ~= motion or Ball.getBall() ~= sample.ball then
+                    or kickMotion ~= motion or Ball.getBall() ~= sample.ball or manualKickSerial ~= manualAtStart then
                     return false, "Kick interrupted; try F again when standing"
                 end
                 Run.Heartbeat:Wait()
@@ -944,21 +1660,33 @@ function S.shoot(silent)
             end
         end
 
-        local fresh, freshWhy = resample()
-        if not fresh then return false, freshWhy end
-        plan = refitShot(fresh, plan)
-        if not plan then return false, "The ball moved out of this shot's route; try F again" end
+        S.shotPreparation.contactWaitMs = (os.clock() - contactWaitAt) * 1000
+        -- Native KickClient releases using plan.t, not the later render-frame time.
+        local function atContact(current)
+            if not motion then return current end
+            local position = if current.state then Path.sample(current.state.seg, motion.contactAt, current.state.P)
+                else Ball.freeSample(motion.contactAt)
+            if typeof(position) ~= "Vector3" then return nil end
+            return {ball = current.ball, from = position, time = motion.contactAt, state = current.state, pid = current.pid}
+        end
+        local current, freshWhy = resample()
+        if not current then return false, freshWhy end
+        local fresh = atContact(current)
+        if not fresh then return false, "Ball contact changed before release" end
+        local releaseAt = os.clock()
+        if (fresh.from - plan.sample.from).Magnitude > 0.1 then
+            plan = refitShot(fresh, plan)
+            if not plan then return false, "Ball contact changed before release" end
+        else
+            plan = table.clone(plan)
+            plan.sample = fresh
+        end
+        S.shotPreparation.releaseRefitMs = (os.clock() - releaseAt) * 1000
         local latest, latestWhy = resample()
         if not latest then return false, latestWhy end
-        if (latest.from - fresh.from).Magnitude > 0.25 then
-            fresh = latest
-            plan = refitShot(fresh, plan)
-            if not plan then return false, "The ball moved out of this shot's route; try F again" end
-            latest, latestWhy = resample()
-            if not latest then return false, latestWhy end
-            if (latest.from - fresh.from).Magnitude > 0.25 then
-                return false, "The ball is moving too quickly for this shot; try F again"
-            end
+        latest = atContact(latest)
+        if not latest or (latest.from - fresh.from).Magnitude > 0.1 then
+            return false, "Ball path changed during the kick"
         end
         sample = fresh
         if motion then motion.contactDrift = (sample.from - motion.spec.ball).Magnitude end
@@ -977,12 +1705,14 @@ function S.shoot(silent)
             motion.contactOffset = motion.releasedAt - motion.contactAt
             motion.status = if motion.relayed then "Server relayed kick motion" else "Kick motion sent | relay not confirmed"
         end
+        S.shotPreparation.inputToReleaseMs = (os.clock() - actionAt) * 1000
         guardRelease(sample)
         lastAction = os.clock()
         S.status = style .. " released | checking goal"
         trackShot(plan, before, style, motion)
         return true
     end)
+    S.shotPlanning = false
     S.busy = false
     if not ok or not sent then cancelKickMotion("Shot cancelled") end
     if not ok then
@@ -993,10 +1723,527 @@ function S.shoot(silent)
     end
     if not sent then
         S.status = reason or "Shot unavailable"
+        S.shotFailures = S.shotFailures or {}
+        table.insert(S.shotFailures, {at = now(), reason = S.status, owned = ownState() ~= nil})
+        if #S.shotFailures > 12 then table.remove(S.shotFailures, 1) end
         if not silent then notify("Shot unavailable", S.status) end
     end
     return sent
 end
+
+local function makePassingPlanner(deps)
+    local V3 = deps.Vector3 or Vector3
+    local flight, rules, families = deps.flight, deps.rules, deps.families
+    local M = {}
+    local function flat(v) return V3.new(v.X, 0, v.Z) end
+    local function unit(v, fallback) return if v.Magnitude > 1e-5 then v.Unit else fallback end
+    function M.predict(actor, t)
+        local velocity = flat(actor.vel)
+        local acceleration = flat(actor.acceleration or V3.zero)
+        local observedFor = math.min(math.max(t, 0), actor.accelerationHorizon or 0.2)
+        local nextVelocity = velocity + acceleration * observedFor
+        if nextVelocity.Magnitude > actor.speed then nextVelocity = nextVelocity.Unit * actor.speed end
+        return actor.pos + (velocity + nextVelocity) * (observedFor * 0.5) + nextVelocity * math.max(t - observedFor, 0)
+    end
+    function M.reachTime(actor, point, radius)
+        local delta = flat(point - actor.pos)
+        local distance = math.max(delta.Magnitude - radius, 0)
+        if distance <= 0 then return 0 end
+        local speed = math.max(actor.speed, 0.01)
+        local direction = unit(delta, V3.zAxis)
+        local closing = math.clamp(flat(actor.vel):Dot(direction), -speed, speed)
+        local acceleration = math.max(actor.accel, 0.01)
+        local acceleratingFor = math.max(speed - closing, 0) / acceleration
+        local acceleratingDistance = closing * acceleratingFor + 0.5 * acceleration * acceleratingFor * acceleratingFor
+        if distance <= acceleratingDistance then
+            return (-closing + math.sqrt(closing * closing + 2 * acceleration * distance)) / acceleration
+        end
+        return acceleratingFor + (distance - acceleratingDistance) / speed
+    end
+    function M.routeSafety(simulation, arrival, opponents, delay, radius)
+        local margin, threat = math.huge, nil
+        local step = flight.STEP
+        for i = 1, math.min(simulation.n, math.ceil(arrival / step) + 1) do
+            local time = (i - 1) * step
+            if time > arrival + step * 0.5 then break end
+            local point = simulation.pos[i]
+            for _, opponent in opponents do
+                local high = opponent.pos.Y + (opponent.upperReach or 4)
+                local low = opponent.groundY - radius
+                if point.Y >= low and point.Y <= high then
+                    local reach = radius + (opponent.reach or 2.1) + (opponent.uncertainty or 0)
+                    local opportunity = M.reachTime(opponent, point, reach) - time - delay
+                    if opportunity < margin then margin, threat = opportunity, opponent end
+                end
+            end
+            if deps.budget and i % 24 == 0 then deps.budget() end
+        end
+        return margin, threat
+    end
+    local function inside(point, bounds, radius)
+        if not bounds then return true end
+        return point.X >= bounds.lo.X + radius and point.X <= bounds.hi.X - radius
+            and point.Z >= bounds.lo.Z + radius and point.Z <= bounds.hi.Z - radius
+    end
+    function M.solveReceiver(sample, receiver, opponents, options, context, passType, speedFactor)
+        local from = sample.from
+        local distance = flat(receiver.pos - from).Magnitude
+        local lofted = passType == "Lofted"
+        local familyName = if lofted then "Lofted" elseif distance < 30 then "PushPass" else "SideFoot"
+        local family = families[familyName]
+        if not family then return nil end
+        local maximum = math.max(family.speed[2], family.shotSpeed and family.shotSpeed[2] or 0)
+            * rules.Server.SpeedSlack * (rules.KickButton.FullPower or 1)
+        local nominalSpeed
+        if lofted then
+            nominalSpeed = math.sqrt(math.max(context.params.gravity, 0.1) * math.max(distance, 1) / math.sin(math.rad(60))) * 1.08
+        else nominalSpeed = math.min(family.speed[2] * 1.05, maximum * 0.999) end
+        local speed = math.max(6, math.min(maximum * 0.999, nominalSpeed * speedFactor))
+        local estimate = distance / math.max(speed * (if lofted then 0.82 else 0.9), 1)
+        local endpoint, velocity, spin, simulation, arrival, miss
+        local receiverY = receiver.receiveY or context.groundY
+        for _ = 1, 3 do
+            endpoint = M.predict(receiver, estimate + context.delay)
+            endpoint = V3.new(endpoint.X, receiverY, endpoint.Z)
+            if not inside(endpoint, context.bounds, context.radius) then return nil end
+            local direction = unit(flat(endpoint - from), V3.zAxis)
+            if lofted then
+                velocity, spin, arrival, miss = flight.solve(from, endpoint, speed, 0, family.back or 0,
+                    context.params, context.groundY, math.rad(65), math.rad(15))
+                if not arrival or arrival ~= arrival or arrival == math.huge then return nil end
+            else
+                velocity = direction * speed
+                spin = flight.spinFrom(direction, 0, family.back or 0)
+            end
+            velocity, spin = rules.checkStrike(familyName, velocity, spin)
+            if not velocity then return nil end
+            local horizon = math.min(12, math.max(estimate * 2 + 1, 1.5))
+            local stop = {from = from, dir = direction, dist = flat(endpoint - from).Magnitude + context.radius}
+            simulation = flight.simulate(from, velocity, spin, 0, context.params, context.groundY, horizon, stop)
+            local ey, ez
+            arrival, ey, ez = flight.missAt(simulation, from, endpoint)
+            if not arrival then return nil end
+            miss = math.sqrt(ey * ey + ez * ez)
+            if miss > (receiver.controlHeight or 2.5) then return nil end
+            if math.abs(arrival - estimate) < 0.025 then break end
+            estimate = arrival
+            if deps.budget then deps.budget() end
+        end
+        if not arrival or not simulation then return nil end
+        local index = math.clamp(math.floor(arrival / flight.STEP) + 1, 1, simulation.n)
+        local point = simulation.pos[index]
+        if deps.clears and not deps.clears(simulation, arrival, context) then return nil end
+        local reach = context.radius + (receiver.controlReach or 2.1)
+        local receiverMargin = arrival - M.reachTime(receiver, point, reach)
+        local margin, threat = M.routeSafety(simulation, arrival, opponents, context.delay, context.radius)
+        local nearest = math.huge
+        for _, opponent in opponents do
+            nearest = math.min(nearest, flat(M.predict(opponent, arrival) - point).Magnitude)
+        end
+        local progression = (point.X - from.X) * context.attack
+        local uncertainty = (receiver.uncertainty or 0) + flat(receiver.acceleration or V3.zero).Magnitude * math.min(arrival, 0.4) ^ 2 * 0.5
+        local safe = margin >= 0 and receiverMargin >= -0.02
+        local score = math.clamp(margin, -2, 2) * 100 + math.min(nearest, 25) * 1.5
+            + progression * 0.3 - arrival * 6 - uncertainty * 8 - (if lofted then 3 else 0)
+        return {receiver = receiver, target = endpoint, family = familyName, type = passType, velocity = velocity,
+            spin = spin, flightTime = arrival, sample = sample, simulation = simulation, miss = miss, safe = safe,
+            margin = margin, receiverMargin = receiverMargin, threat = threat, score = score, speedFactor = speedFactor}
+    end
+    function M.better(a, b)
+        if not b then return true end
+        if a.safe ~= b.safe then return a.safe end
+        if math.abs(a.score - b.score) > 0.001 then return a.score > b.score end
+        return a.flightTime < b.flightTime
+    end
+    function M.choose(sample, teammates, opponents, options, context)
+        local best
+        local summaries = {}
+        for _, receiver in teammates do
+            if receiver.available then
+                local candidate
+                if options.passType ~= "Lofted" then
+                    for _, power in {1, 0.8, 0.6} do
+                        local plan = M.solveReceiver(sample, receiver, opponents, options, context, "Ground", power)
+                        if plan and M.better(plan, candidate) then candidate = plan end
+                    end
+                end
+                if options.passType == "Lofted" or (options.passType == "Auto" and (not candidate or not candidate.safe)) then
+                    for _, power in {1, 0.85, 1.15} do
+                        local plan = M.solveReceiver(sample, receiver, opponents, options, context, "Lofted", power)
+                        if plan and M.better(plan, candidate) then candidate = plan end
+                    end
+                end
+                if candidate then
+                    table.insert(summaries, {id = receiver.id, safe = candidate.safe, margin = candidate.margin, score = candidate.score,
+                        target = candidate.target, type = candidate.type, flightTime = candidate.flightTime})
+                    if M.better(candidate, best) then best = candidate end
+                end
+            end
+            if deps.budget then deps.budget() end
+        end
+        return best, summaries
+    end
+    return M
+end
+
+
+local function reticleReceiver(actors, origin, direction, tolerance)
+    if direction.Magnitude < 1e-6 then return nil end
+    direction = direction.Unit
+    local closest, nearest, bestError = math.huge, nil, math.huge
+    for _, actor in actors do
+        local cf, size = actor.boundsCF, actor.boundsSize
+        if not cf or not size then continue end
+        local depth = (cf.Position - origin):Dot(direction)
+        if depth <= 0 then continue end
+        local localOrigin, localDirection = cf:PointToObjectSpace(origin), cf:VectorToObjectSpace(direction)
+        local half = size * 0.5
+        local point = localOrigin + localDirection * depth
+        local offset = Vector3.new(math.max(math.abs(point.X) - half.X, 0),
+            math.max(math.abs(point.Y) - half.Y, 0), math.max(math.abs(point.Z) - half.Z, 0))
+        local aimError = offset.Magnitude / math.max(depth, 1)
+        half += Vector3.one * depth * (tolerance or 0)
+        local enter, leave = 0, math.huge
+        for _, axis in {"X", "Y", "Z"} do
+            local start, step, extent = localOrigin[axis], localDirection[axis], half[axis]
+            if math.abs(step) < 1e-7 then
+                if math.abs(start) > extent then leave = -1; break end
+            else
+                local a, b = (-extent - start) / step, (extent - start) / step
+                if a > b then a, b = b, a end
+                enter, leave = math.max(enter, a), math.min(leave, b)
+                if enter > leave then break end
+            end
+        end
+        if enter <= leave and leave >= 0 and aimError <= (tolerance or 0) + 1e-6
+            and (aimError < bestError - 1e-6 or (math.abs(aimError - bestError) <= 1e-6 and enter < closest)) then
+            closest, nearest, bestError = enter, actor, aimError
+        end
+    end
+    return nearest, closest
+end
+
+local Passing = (function()
+    local M: any = {planning = false, nextAt = 0, generation = 0, history = {}, status = "Ready"}
+    local World = module(gameModules.BallSim, "World")
+    local Bounds = module(gameModules, "PitchBounds")
+    local replay = module(client, "InstantReplay")
+    local observations = setmetatable({}, {__mode = "k"})
+    local roster = {teammates = {}, opponents = {}, actors = {}}
+    local outline = Instance.new("Highlight")
+    outline.Name = "PoopSoccerPassTarget"
+    outline.FillTransparency = 1
+    outline.OutlineTransparency = 0.2
+    outline.DepthMode = Enum.HighlightDepthMode.Occluded
+    outline.Enabled = false
+    outline.Parent = workspace
+    local function actor(model, at)
+        local r = model:FindFirstChild("Root")
+        local id = model:GetAttribute("DribbleId")
+        if not r or not r:IsA("BasePart") or type(id) ~= "number" or id <= 0 then return nil end
+        local cm = model:FindFirstChildOfClass("ControllerManager")
+        if not cm then return nil end
+        local ground = cm:FindFirstChild("GroundController")
+        local velocity = r.AssemblyLinearVelocity * Vector3.new(1, 0, 1)
+        local speed = math.max(cm.BaseMoveSpeed, velocity.Magnitude, 1)
+        local old = observations[model]
+        local acceleration = old and old.acceleration or Vector3.zero
+        local uncertainty = old and old.uncertainty or 0
+        local observedFor = old and old.window or 0
+        if old and at - old.at >= 0.035 and at - old.at < 0.5 then
+            observedFor = at - old.at
+            local observed = (r.Position - old.pos) * Vector3.new(1, 0, 1) / observedFor
+            uncertainty = (observed - velocity).Magnitude * observedFor
+            acceleration = (velocity - old.vel) / observedFor
+        end
+        if not old or at - old.at >= 0.035 then
+            observations[model] = {at = at, pos = r.Position, vel = velocity,
+                acceleration = acceleration, uncertainty = uncertainty, window = observedFor}
+        end
+        local height = model:GetAttribute("Height") or 8.4
+        local rootHeight = model:GetAttribute("RootHeight") or 4.697
+        local groundY = Ball.groundBallY(r.Position)
+        local radius = Flight.RADIUS or 0.879
+        local aboveFloor = math.max(r.Position.Y - (groundY - radius + rootHeight), 0)
+        local other = Players:GetPlayerFromCharacter(model)
+        local boundsCF, boundsSize = model:GetBoundingBox()
+        return {model = model, player = other, id = id, pos = r.Position, vel = velocity,
+            boundsCF = boundsCF, boundsSize = boundsSize,
+            acceleration = acceleration, accelerationHorizon = observedFor,
+            uncertainty = uncertainty, speed = speed,
+            accel = speed / math.max(ground and ground.AccelerationTime or 0.18, 0.01),
+            groundY = groundY, receiveY = groundY + aboveFloor,
+            upperReach = height - rootHeight + 0.3,
+            reach = if model:GetAttribute("Role") == "Goalkeeper" then 3.5 else 2.1,
+            controlReach = 2.1, controlHeight = 2.5,
+            available = model:GetAttribute("BodyState") == "Animated" and not r.Anchored,
+            team = model:GetAttribute("Team")}
+    end
+    local function updateRoster()
+        local c, at = player.Character, now()
+        local team = c and c:GetAttribute("Team")
+        local allies, enemies = {}, {}
+        for _, model in Tags:GetTagged("MannequinCharacter") do
+            if model:IsA("Model") and model ~= c and model:IsDescendantOf(workspace) then
+                local a = actor(model, at)
+                if a and (a.team == "Blue" or a.team == "Red") then
+                    table.insert(if a.team == team then allies else enemies, a)
+                end
+            end
+        end
+        local actors = table.clone(allies)
+        for _, enemy in enemies do table.insert(actors, enemy) end
+        roster = {teammates = allies, opponents = enemies, actors = actors, at = at}
+    end
+    local aimRaycast = RaycastParams.new()
+    aimRaycast.FilterType = Enum.RaycastFilterType.Exclude
+    aimRaycast.RespectCanCollide = true
+    function M.aimTarget()
+        local camera = workspace.CurrentCamera
+        local character = player.Character
+        if not camera or not character then return nil end
+        local size = camera.ViewportSize
+        local ray = camera:ViewportPointToRay(size.X * 0.5, size.Y * 0.5)
+        local receiver = reticleReceiver(roster.actors, ray.Origin, ray.Direction, math.tan(math.rad(4)))
+        if not receiver or not receiver.available or receiver.team ~= character:GetAttribute("Team") then return nil end
+        local ignored = {character}
+        local ball = Ball.getBall()
+        if ball then table.insert(ignored, ball) end
+        aimRaycast.FilterDescendantsInstances = ignored
+        local obstruction = workspace:Raycast(ray.Origin, receiver.boundsCF.Position - ray.Origin, aimRaycast)
+        if obstruction and not obstruction.Instance:IsDescendantOf(receiver.model) then return nil end
+        return receiver
+    end
+    M.receiverMode = "Reticle"
+    local function context(sample)
+        local params = Flight.params(sample.ball)
+        local bounds = Bounds.get()
+        local goal = mouth(sample.ball)
+        return {params = params, groundY = Ball.groundBallY(sample.from),
+            radius = sample.ball.Size.X * 0.5, bounds = bounds and bounds.edge,
+            frames = World.get().frames, frameParams = World.params(),
+            delay = math.max(sample.time - now(), 0) + math.max(player:GetAttribute("Ping") or 0, 0) / 2000,
+            attack = goal and goal.out or 1}
+    end
+    local function clears(simulation, arrival, ctx)
+        for i = 1, math.min(simulation.n - 1, math.ceil(arrival / Flight.STEP)) do
+            local t = (i - 1) * Flight.STEP
+            local duration = math.min(Flight.STEP, arrival - t)
+            if duration <= 0 then break end
+            local rolling = simulation.rollAt and t >= simulation.rollAt
+            if frameContact(ctx.frames, simulation.pos[i], simulation.vel[i],
+                if rolling then 0 else ctx.frameParams.gravity, duration, ctx.radius) then return false end
+        end
+        return true
+    end
+    local function makePlanner(budget)
+        return makePassingPlanner({Vector3 = Vector3, flight = Flight, rules = KickRules, families = Families,
+            budget = budget, clears = clears})
+    end
+    local planner = makePlanner(nil)
+    M.planner = planner
+    local function refreshHighlight()
+        local forecast = M.forecast
+        local aimed = M.aimTarget()
+        outline.Enabled = cfg.passing and cfg.passVisual and forecast ~= nil and aimed ~= nil
+            and aimed.id == forecast.receiver.id and forecast.receiver.model.Parent ~= nil
+        outline.Adornee = forecast and forecast.receiver.model
+        if forecast then outline.OutlineColor = if forecast.safe then Color3.fromRGB(104, 211, 171) else Color3.fromRGB(255, 191, 92) end
+    end
+    function M.request()
+        if not cfg.passing or S.busy or M.planning or os.clock() < M.nextAt or replay.playing() then return end
+        local sample = ballSample()
+        if not sample or not sample.state then M.forecast = nil; refreshHighlight(); return end
+        local receiver = M.aimTarget()
+        if not receiver then
+            M.forecast = nil
+            M.status = "Aim at a teammate"
+            refreshHighlight()
+            return
+        end
+        local options = table.clone(cfg)
+        M.generation += 1
+        local generation, character = M.generation, player.Character
+        M.planning = generation
+        local slice = os.clock()
+        local function cancelled()
+            local state = ownState()
+            local aimed = M.aimTarget()
+            return not aimed or aimed.id ~= receiver.id or not life.alive() or not cfg.passing or S.busy or M.generation ~= generation
+                or Ball.getBall() ~= sample.ball or player.Character ~= character or not state or state.pid ~= sample.pid
+        end
+        local function budget()
+            if cancelled() then error("Pass forecast superseded", 0) end
+            if os.clock() - slice >= 0.002 then
+                Run.Heartbeat:Wait()
+                slice = os.clock()
+                if cancelled() then error("Pass forecast superseded", 0) end
+            end
+        end
+        local worker = makePlanner(budget)
+        task.defer(function()
+            local started = os.clock()
+            local ok, plan, candidates = pcall(worker.choose, sample, {receiver}, roster.opponents, options, context(sample))
+            local superseded = cancelled() or cfg.passType ~= options.passType
+            if M.planning == generation then M.planning = false end
+            if not superseded then
+                M.forecast = if ok then plan else nil
+                M.candidates = candidates
+                M.forecastAt = now()
+                M.forecastKey = options.passType
+                M.status = if plan and ok then "Ready for " .. (plan.receiver.player and plan.receiver.player.DisplayName or plan.receiver.model.Name)
+                    elseif ok then "No receiver is ready" else "Updating pass"
+                if not ok and not tostring(plan):find("Pass forecast superseded", 1, true) then M.error = tostring(plan) end
+                refreshHighlight()
+            end
+            M.lastWorkMs = (os.clock() - started) * 1000
+            M.nextAt = os.clock() + 0.15
+        end)
+    end
+    function M.refit(sample, previous)
+        updateRoster()
+        local receiver
+        for _, candidate in roster.teammates do if candidate.id == previous.receiver.id then receiver = candidate; break end end
+        if not receiver or not receiver.available then return nil end
+        return planner.solveReceiver(sample, receiver, roster.opponents, cfg, context(sample), previous.type, previous.speedFactor)
+    end
+    local function watch(record)
+        task.spawn(function()
+            local deadline = now() + record.flightTime + 3
+            while life.alive() and record.ball.Parent and now() < deadline do
+                if Ball.getBall() ~= record.ball then record.outcome = "Ball changed"; return end
+                local event = Flight.decode(record.ball:GetAttribute("KickFlight"))
+                if event and event.pid == record.pid + 1 and event.by == record.by and event.family == record.family
+                    and math.abs(event.t - record.releaseAt) < 0.25 then record.accepted, record.serverFlight = true, event end
+                local owner = record.ball:GetAttribute("Possessor")
+                local pid = record.ball:GetAttribute("PossessionId")
+                if owner and owner ~= 0 and owner ~= record.by and pid and pid > record.pid then
+                    record.receivedBy = owner
+                    record.outcome = "Possession changed"
+                    for _, model in Tags:GetTagged("MannequinCharacter") do
+                        if model:GetAttribute("DribbleId") == owner then
+                            record.receivedModel = model.Name
+                            record.completed = model:GetAttribute("Team") == record.team
+                            record.intendedReceiver = owner == record.receiverId
+                            record.outcome = if record.completed then "Teammate received" else "Intercepted"
+                            return
+                        end
+                    end
+                    return
+                end
+                task.wait(0.05)
+            end
+            record.outcome = if record.accepted then "Server accepted; reception unconfirmed" else "Release unconfirmed"
+        end)
+    end
+    function M.fire(silent, automatic)
+        if not life.alive() or not cfg.passing or S.busy or replay.playing() or Input:GetFocusedTextBox() or GuiService.MenuIsOpen
+            or Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then return false end
+        local sample, why = ballSample()
+        if not sample or not sample.state then
+            if not silent then notify("Pass", why or "Take possession to pass") end
+            return false
+        end
+        M.generation += 1
+        updateRoster()
+        local receiver = M.aimTarget()
+        if not receiver then
+            M.status = "Aim at a teammate"
+            M.forecast = nil
+            refreshHighlight()
+            if not silent then notify("Pass", M.status) end
+            return false
+        end
+        S.busy = true
+        local character, serial = player.Character, manualKickSerial
+        local ok, sent, reason = pcall(function()
+            local plan = M.forecast
+            if plan and plan.receiver.id == receiver.id and M.forecastKey == cfg.passType and plan.sample.ball == sample.ball and plan.sample.pid == sample.pid
+                and now() - (M.forecastAt or 0) < 1 then
+                plan = M.refit(sample, plan)
+            else
+                local slice = os.clock()
+                local function prepareBudget()
+                    local state = ownState()
+                    if not life.alive() or player.Character ~= character or not state or state.pid ~= sample.pid
+                        or manualKickSerial ~= serial then error("Pass preparation interrupted", 0) end
+                    if os.clock() - slice >= 0.004 then Run.Heartbeat:Wait(); slice = os.clock() end
+                end
+                plan = makePlanner(prepareBudget).choose(sample, {receiver}, roster.opponents, cfg, context(sample))
+            end
+            if not plan then return false, "No receiver is ready" end
+            if automatic and not plan.safe then return false, "Pass lane changed" end
+            local windup = ballSample()
+            if not windup or not windup.state or windup.ball ~= sample.ball or windup.pid ~= sample.pid
+                or player.Character ~= character or manualKickSerial ~= serial then return false, "Possession changed" end
+            plan = M.refit(windup, plan)
+            if not plan then return false, "Receiver moved out of this pass" end
+            if automatic and not plan.safe then return false, "Pass lane changed" end
+            local motion, adjusted, motionWhy = beginKickMotion(windup, plan, M.refit)
+            if motionWhy then return false, motionWhy end
+            if motion then
+                plan = adjusted
+                while life.alive() and now() < motion.contactAt do
+                    if player.Character ~= character or character:GetAttribute("BodyState") ~= "Animated"
+                        or kickMotion ~= motion or manualKickSerial ~= serial then return false, "Pass interrupted" end
+                    Run.Heartbeat:Wait()
+                end
+            end
+            local fresh = ballSample()
+            if not fresh or not fresh.state or fresh.ball ~= sample.ball or fresh.pid ~= sample.pid
+                or player.Character ~= character or manualKickSerial ~= serial then return false, "Possession changed" end
+            plan = M.refit(fresh, plan)
+            if not plan then return false, "Receiver moved out of this pass" end
+            if automatic and not plan.safe then return false, "Pass lane changed" end
+            local record = {at = now(), releaseAt = fresh.time, pid = fresh.pid, by = character:GetAttribute("DribbleId"),
+                team = character:GetAttribute("Team"), ball = fresh.ball, family = plan.family, receiverId = plan.receiver.id,
+                aimedAtStart = receiver.id, target = plan.target, velocity = plan.velocity, spin = plan.spin, flightTime = plan.flightTime,
+                margin = plan.margin, safe = plan.safe, accepted = false, outcome = "Checking release"}
+            if not Dribble.strike(fresh.from, plan.velocity, plan.spin, plan.family, fresh.time) then return false, "Pass release was interrupted" end
+            if motion then
+                motion.released, motion.releasedAt, motion.pass = true, now(), true
+                motion.recoveryUntil = motion.releasedAt + motion.recoveryDuration
+            end
+            guardRelease(fresh)
+            lastAction = os.clock()
+            M.last, S.lastPass = record, record
+            table.insert(M.history, record)
+            if #M.history > 20 then table.remove(M.history, 1) end
+            M.forecast = nil
+            watch(record)
+            return true
+        end)
+        S.busy = false
+        if not ok or not sent then cancelKickMotion("Pass cancelled") end
+        if not ok then M.error = tostring(sent) end
+        M.status = if ok and sent then "Pass released" else (reason or "Pass interrupted")
+        if (not ok or not sent) and not silent then notify("Pass", M.status) end
+        refreshHighlight()
+        return ok and sent == true
+    end
+    local elapsed = 0
+    life.connect(Run.Heartbeat, function(dt)
+        if not cfg.passing then
+            if M.forecast or M.planning then M.generation += 1; M.forecast = nil end
+            outline.Enabled = false
+            return
+        end
+        elapsed += dt
+        if elapsed < 0.1 then return end
+        elapsed = 0
+        updateRoster()
+        refreshHighlight()
+        local aimed = M.aimTarget()
+        if cfg.autoPass and M.forecast and M.forecast.safe and aimed and aimed.id == M.forecast.receiver.id and not S.busy
+            and ownState() and ownState().pid == M.forecast.sample.pid then
+            task.spawn(M.fire, true, true)
+        else M.request() end
+    end)
+    life.onCleanup(function() M.generation += 1; outline:Destroy() end)
+    return M
+end)()
+S.passing = Passing
+
 
 local baseline = table.clone(Tuning.Speed)
 local speedFields = {"Walk", "Jog", "Sprint", "SideStep", "BackStep", "SideStepSprint", "BackStepSprint", "Strafe", "StrafeBack", "SideSprint", "BackSprint"}
@@ -1032,6 +2279,150 @@ life.override(Strike, "solve", function(request)
     return nativeSolve(request)
 end)
 
+local Cooldowns = (function()
+    local M: any = {pokeAttempts = 0, pokeStarted = 0}
+    local cachedRoot, nativePoke
+    local slideRestore
+    local original = {}
+    local function resolvePoke()
+        local r = root()
+        if r == cachedRoot and nativePoke then return nativePoke end
+        cachedRoot, nativePoke = r, nil
+        if not r then return nil end
+        for _, fn in filtergc("function", {Name = "poke"}, false) do
+            if debug.info(fn, "s"):match("%.PokeClient$") and debug.getupvalue(fn, 3) == player.Character
+                and debug.getupvalue(fn, 9) == r and type(debug.getupvalue(fn, 6)) == "number" then
+                nativePoke = fn
+                break
+            end
+        end
+        M.pokeResolved = nativePoke ~= nil
+        return nativePoke
+    end
+    local function changeAttribute(name, value)
+        if not original[name] then original[name] = {value = player:GetAttribute(name)} end
+        if player:GetAttribute(name) ~= value then player:SetAttribute(name, value) end
+    end
+    local slideRoot, nativeSlide
+    local function resolveSlide()
+        local r = root()
+        if r == slideRoot and nativeSlide then return nativeSlide end
+        slideRoot, nativeSlide = r, nil
+        if not r then return nil end
+        for _, fn in ipairs(filtergc("function", {Constants = {"SlideReadyAt"}}, false)) do
+            if not debug.info(fn, "s"):match("%.MannequinClient$") then continue end
+            local ok, matches = pcall(function()
+                local body = debug.getupvalue(fn, 1)
+                local recoveryAt = debug.getupvalue(fn, 6)
+                local remote = debug.getupvalue(fn, 11)
+                return debug.getupvalue(fn, 2) == player.Character and debug.getupvalue(fn, 8) == r
+                    and type(body) == "table" and type(body.slide) == "function"
+                    and (recoveryAt == nil or type(recoveryAt) == "number")
+                    and typeof(remote) == "Instance" and remote:IsA("RemoteEvent")
+                    and remote.Name == "RE/MannequinSlide"
+            end)
+            if ok and matches then nativeSlide = fn; break end
+        end
+        M.slideResolved = nativeSlide ~= nil
+        return nativeSlide
+    end
+    function M.slide()
+        local fn = resolveSlide()
+        if not fn then return false end
+        local animator = Mannequin.getAnimator(player.Character)
+        local body = animator and animator.body
+        local active = body and body.active
+        local recoveryAt = debug.getupvalue(fn, 6)
+        if cfg.noSlideCooldown then
+            changeAttribute("SlideReadyAt", 0)
+            changeAttribute("SlideCooldown", 0)
+            debug.setupvalue(fn, 6, nil)
+        end
+        M.slideAttempts = (M.slideAttempts or 0) + 1
+        local ok, err = pcall(fn)
+        -- The recovery timestamp is shared with dives and native recovery reporting.
+        -- Clear it only during this non-yielding slide invocation, then restore it.
+        if cfg.noSlideCooldown and debug.getupvalue(fn, 6) == nil then debug.setupvalue(fn, 6, recoveryAt) end
+        if not ok then M.slideError = tostring(err); return false end
+        local started = body and not active and body.active and body.mode == "Slide"
+        if started then M.slideStarted = (M.slideStarted or 0) + 1; M.lastSlideAt = now() end
+        return started == true
+    end
+
+    local function clearPoke()
+        if not cfg.noPokeCooldown then return end
+        local fn = resolvePoke()
+        if fn then debug.setupvalue(fn, 6, -math.huge) end
+        changeAttribute("PokeReadyAt", 0)
+        changeAttribute("PokeCooldown", 0)
+    end
+    function M.poke()
+        local fn = resolvePoke()
+        if not fn then return false end
+        if cfg.noPokeCooldown then clearPoke() end
+        local c = player.Character
+        local animator = c and Mannequin.getAnimator(c)
+        local before = animator and animator.poke
+        M.pokeAttempts += 1
+        fn()
+        local after = animator and animator.poke
+        local started = after ~= nil and after ~= before
+        if started then M.pokeStarted += 1; M.lastPokeAt = now() end
+        return started
+    end
+    function M.apply()
+        if cfg.noSlideCooldown then
+            resolveSlide()
+            if not slideRestore then slideRestore = life.override(Tuning.Slide, "Cooldown", 0) end
+            changeAttribute("SlideReadyAt", 0)
+            changeAttribute("SlideCooldown", 0)
+        elseif slideRestore then
+            slideRestore()
+            slideRestore = nil
+        end
+        if cfg.noPokeCooldown then clearPoke() end
+        for name, previous in original do
+            local active = if name:find("Poke", 1, true) then cfg.noPokeCooldown else cfg.noSlideCooldown
+            if not active then
+                if player:GetAttribute(name) == 0 then player:SetAttribute(name, previous.value) end
+                original[name] = nil
+            end
+        end
+    end
+    life.connect(player:GetAttributeChangedSignal("PokeReadyAt"), function()
+        if cfg.noPokeCooldown and player:GetAttribute("PokeReadyAt") ~= 0 then clearPoke() end
+    end)
+    life.connect(player:GetAttributeChangedSignal("SlideReadyAt"), function()
+        if cfg.noSlideCooldown and (player:GetAttribute("SlideReadyAt") or 0) > now() then changeAttribute("SlideReadyAt", 0) end
+    end)
+    local actions = game:GetService("ContextActionService")
+    actions:BindActionAtPriority("PoopSoccerPokeCooldown", function(_, state)
+        if not cfg.noPokeCooldown or Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return Enum.ContextActionResult.Pass end
+        if state == Enum.UserInputState.Begin then M.poke() end
+        return Enum.ContextActionResult.Sink
+    end, false, 3000, Enum.KeyCode.Q)
+    actions:BindActionAtPriority("PoopSoccerSlideCooldown", function(_, state)
+        if not cfg.noSlideCooldown or Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return Enum.ContextActionResult.Pass end
+        if state == Enum.UserInputState.Begin then M.slide() end
+        return Enum.ContextActionResult.Sink
+    end, false, 3000, Enum.KeyCode.X, Enum.KeyCode.ButtonX)
+    life.connect(player.CharacterAdded, function(c)
+        task.delay(0.5, function() if life.alive() and player.Character == c then M.apply() end end)
+    end)
+    life.onCleanup(function()
+        actions:UnbindAction("PoopSoccerPokeCooldown")
+        actions:UnbindAction("PoopSoccerSlideCooldown")
+        if slideRestore then slideRestore(); slideRestore = nil end
+        for name, previous in original do
+            if player:GetAttribute(name) == 0 then player:SetAttribute(name, previous.value) end
+        end
+    end)
+    M.apply()
+    return M
+end)()
+S.cooldowns = Cooldowns
+
+
 local pokeSight = RaycastParams.new()
 pokeSight.FilterType = Enum.RaycastFilterType.Exclude
 pokeSight.RespectCanCollide = true
@@ -1064,7 +2455,7 @@ function S.pokeOpportunity()
     if carrier:GetAttribute("Team") ~= "Blue" and carrier:GetAttribute("Team") ~= "Red" then return nil, "Carrier is off the pitch" end
     local controller = character:FindFirstChild("ControllerManager")
     if not controller or controller.ActiveController ~= controller:FindFirstChild("GroundController") then return nil, "Waiting until grounded" end
-    if now() < (player:GetAttribute("PokeReadyAt") or 0) then return nil, "Poke cooling down" end
+    if not cfg.noPokeCooldown and now() < (player:GetAttribute("PokeReadyAt") or 0) then return nil, "Poke cooling down" end
     local animator = Mannequin.getAnimator(character)
     if not animator or animator.kick or (animator.kickS and not animator.kickS.done) or PokeLegs.reaching(animator) then return nil, "Waiting for current action" end
     local position, velocity = Ball.freeState()
@@ -1093,6 +2484,7 @@ function S.pokeOpportunity()
         turn = turn, direction = if distance > 0.01 then delta.Unit else forward, characterRoot = r, controller = controller}
 end
 local function nativePokeCallback()
+    if S.cooldowns then return S.cooldowns.poke end
     if pokeAction and pokeAction.Parent and pokeCallback then return pokeCallback end
     local context = player.PlayerScripts:FindFirstChild("Poke")
     local action = context and context:FindFirstChild("Poke")
@@ -1115,10 +2507,7 @@ function S.pokeCarrier(silent)
         return false
     end
     if opportunity.turn then
-        local r, direction = opportunity.characterRoot, opportunity.direction
-        opportunity.controller.FacingDirection = direction
-        r.CFrame = CFrame.lookAt(r.Position, r.Position + direction)
-        S.lastPokeAlignment = {at = now(), pid = opportunity.pid, direction = direction}
+        S.pokeStatus = "Face the ball carrier"
         return false
     end
     if S.lastPokeAlignment and S.lastPokeAlignment.pid == opportunity.pid and now() - S.lastPokeAlignment.at < 0.04 then return false end
@@ -1137,7 +2526,6 @@ function S.pokeCarrier(silent)
         distance = opportunity.distance, carrierDistance = opportunity.carrierDistance, pokeId = active.id,
         won = false, status = "Poking the ball carrier"}
     S.lastPoke = record
-    if cfg.autoPoke then S.pokeRecovery.cushion(record) end
     table.insert(S.pokeHistory, record)
     if #S.pokeHistory > 20 then table.remove(S.pokeHistory, 1) end
     S.pokeStatus = "Poking " .. record.target
@@ -1441,7 +2829,8 @@ local Visual = (function()
         local state = ownState()
         return if state then state.pid else possessionId()
     end
-    local function hide()
+    local function hide(reason)
+        V.visible, V.hideReason = false, reason or "Hidden"
         if not hidden then
             for _, part in ipairs(parts) do part.Transparency = 1 end
             targetMarker.Transparency = 1
@@ -1522,6 +2911,65 @@ local Visual = (function()
         if #rows < 2 or rows[#rows].t < 0.005 then return nil end
         return {rows = rows, horizon = rows[#rows].t, ground = ground, stop = stop, endpoint = rows[#rows].p}
     end
+    function V.fromPlan(plan, work)
+        local simulation = plan and plan.simulation
+        if not simulation or simulation.n < 2 then return nil end
+        local world, params = World.get(), World.params()
+        local step, ground = Flight.STEP, simulation.groundY or world.groundY
+        local horizon = math.min((simulation.n - 1) * step, 6)
+        local goalRoute = plan.passage and plan.passage.valid and not plan.fallback
+        if not goalRoute and simulation.landT then horizon = math.min(horizon, simulation.landT + 0.35) end
+        local bounds, lines = Bounds.get(), Contacts.goalLines()
+        local pro = workspace:GetAttribute("ProServer") == true
+        local rows = {{t = 0, p = simulation.pos[1], v = simulation.vel[1]}}
+        local stop
+        for index = 2, simulation.n do
+            local previous = rows[#rows]
+            local time = math.min((index - 1) * step, horizon)
+            if time <= previous.t then break end
+            local alpha = (time - (index - 2) * step) / step
+            local point = simulation.pos[index - 1]:Lerp(simulation.pos[index], alpha)
+            local velocity = simulation.vel[index - 1]:Lerp(simulation.vel[index], alpha)
+            local rolling = simulation.rollAt and previous.t >= simulation.rollAt
+            local hitTime, hitPosition = frameContact(world.frames, previous.p, previous.v,
+                if rolling then 0 else params.gravity, time - previous.t, params.radius)
+            local fraction, crossing = V.goalCrossing(previous.p, point, bounds, lines, params.radius)
+            local crossingTime = fraction and (time - previous.t) * fraction
+            if hitTime and (not crossingTime or hitTime <= crossingTime) then
+                rows[#rows + 1] = {t = previous.t + hitTime, p = hitPosition, v = previous.v}
+                stop = "Contact"
+                break
+            end
+            if fraction then
+                rows[#rows + 1] = {t = previous.t + crossingTime, p = crossing, v = previous.v:Lerp(velocity, fraction)}
+                stop = "Goal"
+                break
+            end
+            rows[#rows + 1] = {t = time, p = point, v = velocity}
+            if bounds and (pro or bounds.lines) then
+                local edge, radius = bounds.edge, params.radius
+                local outsideZ = point.Z < edge.lo.Z - radius or point.Z > edge.hi.Z + radius
+                local outsideX = point.X < edge.lo.X - radius or point.X > edge.hi.X + radius
+                local opening = false
+                for _, goal in ipairs(bounds.goals or {}) do
+                    if point.Z > goal.lo.Z + radius and point.Z < goal.hi.Z - radius and point.Y < goal.hi.Y - radius then opening = true; break end
+                end
+                if outsideZ or (outsideX and not opening) then stop = "Out"; break end
+            end
+            if time >= horizon or (simulation.restAt and time >= simulation.restAt) then break end
+            if work and index % 24 == 0 then work() end
+        end
+        if #rows < 2 or rows[#rows].t < 0.005 then return nil end
+        return {rows = rows, horizon = rows[#rows].t, ground = ground, stop = stop,
+            endpoint = rows[#rows].p, goalReachable = stop == "Goal"}
+    end
+    function V.setWindup(plan, motion)
+        if not cfg.trajectory then return end
+        local trace = V.fromPlan(plan)
+        if trace then V.windup = {trace = trace, from = plan.sample.from, velocity = plan.velocity,
+            spin = plan.spin, id = motion.id, at = now()} end
+    end
+
     function V.sample(trace, time)
         local rows = trace.rows
         if time <= 0 then return rows[1].p end
@@ -1542,7 +2990,8 @@ local Visual = (function()
     end
     assert(nativeMissAt, "Preview physics unavailable")
     local warmSolutions, warmCount = {}, 0
-    local function visualFlight(cancelled, synchronous)
+    local function visualFlight(cancelled, synchronous, telemetry)
+        local metrics = telemetry or V
         local NativeFlight = Flight
         local Flight = table.clone(NativeFlight)
         local rollStep, airStep, bounceOff = NativeFlight.rollStep, NativeFlight.airStep, NativeFlight.bounce
@@ -1555,8 +3004,8 @@ local Visual = (function()
             local cost = at - slice
             if cost >= 0.003 then
                 work += cost
-                V.planWorkMs = work * 1000
-                V.maxWorkSliceMs = math.max(V.maxWorkSliceMs or 0, cost * 1000)
+                metrics.planWorkMs = work * 1000
+                metrics.maxWorkSliceMs = math.max(metrics.maxWorkSliceMs or 0, cost * 1000)
                 Run.Heartbeat:Wait()
                 slice = os.clock()
                 if cancelled and cancelled() then error("Preview superseded", 0) end
@@ -1677,93 +3126,14 @@ local Visual = (function()
                 groundY = v28,
             }
         end
-        function Flight.solve(a1, a2, a3, a4, a5, a6, a7, a8, a9)
-            local v1, v2, v3, v4, v5, v6
-            local v7 = a2 - a1
-            local v8 = Vector3.new(v7.X, 0, v7.Z)
-            local Magnitude = v8.Magnitude
-            local u19 = if not (Magnitude > 0.001) then Vector3.new(0, 0, -1) else v8 / Magnitude
-            local u20 = {from = a1, dir = u19, dist = Magnitude}
-            local u29 = Magnitude / math.max(a3, 1)
-            local v9 = math.atan2(a2.Y - a1.Y + a6.gravity * 0.5 * u29 * u29, (math.max(Magnitude, 1)))
-            local v10 = 0
-            local v11 = a8 or 1.2217304763960306
-            local v12 = nil
-            local cacheKey = table.concat({a2.X, a2.Y, a2.Z, a3, a4, a5, a6.gravity, a6.airDrag, a6.curve,
-                a6.friction, a6.roll, a6.rollDrag, a6.bounce, a7, a8 or 0, a9 or 0}, ":")
-            local cached = not synchronous and warmSolutions[cacheKey]
-            local seeded = cached and (cached.from - a1).Magnitude < 12 and os.clock() - cached.at < 8
-            if seeded then
-                local velocity = cached.velocity
-                v9 = math.atan2(velocity.Y, (velocity * Vector3.new(1, 0, 1)).Magnitude)
-                local angle = math.atan2(u19.Z, u19.X) - math.atan2(velocity.Z, velocity.X)
-                v10 = math.atan2(math.sin(angle), math.cos(angle))
-                V.warmHits = (V.warmHits or 0) + 1
-            end
-
-            local function fly(a1_2, a2_2)
-                local v1 = (CFrame.Angles(0, a2_2, 0)) * u19
-                local v2 = (v1 * math.cos(a1_2) + Vector3.new(0, 1, 0) * math.sin(a1_2))
-                    * a3
-                local v3 = Flight.spinFrom(v1, a4, a5)
-                v1 = Flight.simulate(a1, v2, v3, 0, a6, a7, math.min(u29 * 3 + 0.5, 12), u20)
-                local v4, v5, v6 = missAt(v1, a1, a2)
-
-                return v4, v5, v6, v2, v3
-            end
-
-            for i = 1, 8 do
-                budget()
-                v9 = math.clamp(v9, a9 or -0.17453292519943295, v11)
-                v1, v2, v3, v4, v5 = fly(v9, v10)
-
-                if v1 then
-                    v6 = math.sqrt(v2 * v2 + v3 * v3)
-
-                    if not v12 or v6 < v12.miss then
-                        v12 = {vel = v4, spin = v5, t = v1, miss = v6}
-                    end
-
-                    if v6 < 0.05 then
-                        break
-                    end
-
-                    v6 = math.max(Magnitude, 1)
-                    v9 = v9 + v2 / v6 * 0.9
-                    v10 = v10 - v3 / v6 * 0.9
-                else
-                    if v12 == nil or v12.t ~= v12.t then
-                        v12 = {t = (1 / 0), miss = (1 / 0), vel = v4, spin = v5}
-                    end
-
-                    v9 = math.min(v9 + 0.13962634015954636, v11)
-                end
-            end
-
-            local v13 = v12
-            if seeded and v13.miss > 0.05 then
-                warmSolutions[cacheKey] = nil
-                return Flight.solve(a1, a2, a3, a4, a5, a6, a7, a8, a9)
-            end
-            if not synchronous and v13.miss <= 0.05 then
-                if not warmSolutions[cacheKey] then
-                    if warmCount >= 48 then table.clear(warmSolutions); warmCount = 0 end
-                    warmCount += 1
-                end
-                warmSolutions[cacheKey] = {from = a1, velocity = v13.vel, at = os.clock()}
-            end
-            budget()
-
-            return v13.vel, v13.spin, v13.t, v13.miss
-        end
-        return Flight, budget
+        return makeMemoFlight(Flight, budget), budget
     end
     V.physics = visualFlight
     local function calculateVisual(sample, options, cancelled, synchronous)
         local Flight, budget = visualFlight(cancelled, synchronous)
         if not synchronous then V.planWorkMs = 0 end
-        local calculate, refitShot = makeShotPlanner(Flight, budget)
-        local result, message = calculate(sample, false, options)
+        local _, refitShot, quickCalculate = makeShotPlanner(Flight, budget)
+        local result, message = quickCalculate(sample, options)
         if result then
             result.refit = function(fresh)
                 return refitShot(fresh, result)
@@ -1784,6 +3154,9 @@ local Visual = (function()
         local sample = ballSample()
         if not sample then return end
         local generation, key = V.generation, choiceKey(cfg)
+        local cached = V.preview
+        if cached and cached.key == key and cached.pid == sample.pid and cached.ball == sample.ball
+            and (sample.from - cached.from).Magnitude < 0.15 and now() - cached.at < 0.25 then return end
         local character = player.Character
         local options = table.clone(cfg)
         V.planning = true
@@ -1805,7 +3178,7 @@ local Visual = (function()
                     if not adjusted then return nil end
                     plan, sample = adjusted, fresh
                 end
-                local trace = V.trace(sample.from, plan.velocity, plan.spin, math.min(plan.flightTime + 0.1, 6), workerBudget(cancelled))
+                local trace = V.fromPlan(plan, workerBudget(cancelled))
                 if not trace then return nil end
                 return {trace = trace, plan = plan, from = sample.from, at = now(), key = key, pid = sample.pid, ball = sample.ball, character = character}
             end)
@@ -1823,7 +3196,7 @@ local Visual = (function()
                 end
             end
             S.previewCostMs = (os.clock() - began) * 1000
-            V.nextAt = if cancelled() then 0 else os.clock() + math.clamp((V.planWorkMs or 0) * 0.003, 0.2, 0.75)
+            V.nextAt = if cancelled() then 0 else os.clock() + math.clamp((V.planWorkMs or 0) * 0.001, 0.06, 0.18)
         end)
     end
     local function vectorText(text)
@@ -1865,7 +3238,14 @@ local Visual = (function()
         local spin = if server then event.spin else vectorText(shot.spin)
         if not validVector(from) or not validVector(velocity) or not validVector(spin) then return true end
         lastReleasedKey = key
-        V.released = nil
+        local plan = S.lastShotPlan
+        if plan and plan.sample.ball == ball and plan.sample.pid == shot.pid then
+            local trace = V.fromPlan(plan)
+            if trace then
+                V.released = {trace = trace, from = plan.sample.from, time = shot.expectedTime,
+                    wall = shot.at, pid = shot.pid, server = false, key = key}
+            end
+        end
         V.releaseGeneration = (V.releaseGeneration or 0) + 1
         local generation = V.releaseGeneration
         task.defer(function()
@@ -1886,6 +3266,10 @@ local Visual = (function()
         if sender ~= player or type(packet) ~= "table" or not motion or packet.id ~= motion.id
             or not S.busy or kickMotion ~= motion or motion.released then return end
         if not cfg.trajectory or not validVector(packet.ball) or not validVector(packet.vel) or not validVector(packet.spin) then return end
+        local current = V.windup
+        if current and current.id == motion.id and current.velocity and current.spin
+            and (current.from - packet.ball).Magnitude < 0.05 and (current.velocity - packet.vel).Magnitude < 0.05
+            and (current.spin - packet.spin).Magnitude < 0.05 then return end
         local generation, ball = V.generation, Ball.getBall()
         local function cancelled()
             return not life.alive() or not cfg.trajectory or V.generation ~= generation or Ball.getBall() ~= ball
@@ -1912,7 +3296,7 @@ local Visual = (function()
         if not life.alive() then return end
         local began = os.clock()
         local ball, position = Ball.getBall(), Ball.getPosition()
-        ballMarker.Transparency = if cfg.marker and position then 0.2 else 1
+        ballMarker.Transparency = if cfg.marker and position and not (FirstPerson.active and (position - workspace.CurrentCamera.CFrame.Position).Magnitude < 8) then 0.2 else 1
         if position then ballMarker.CFrame = CFrame.new(position + Vector3.new(0, 2.7, 0)) * CFrame.Angles(0, 0, math.pi / 2) end
         if not cfg.trajectory or not ball or not validVector(position) then
             if activeBall then
@@ -1938,11 +3322,16 @@ local Visual = (function()
         local pid = if state then state.pid else Ball.pendingPid() or possessionId()
         local forecast, elapsed, phase
         local motion = kickMotion
-        if S.busy and motion and not motion.released then
-            clearReleased()
-            V.preview = nil
-            if V.windup and V.windup.id == motion.id and now() - V.windup.at < 1 then
+        if S.busy then
+            if motion and not motion.released then clearReleased() end
+            if motion and V.windup and V.windup.id == motion.id and now() - V.windup.at < 1 then
                 forecast, elapsed, phase = V.windup, 0, "windup"
+            else
+                local preview = V.preview
+                if preview and preview.ball == ball and preview.character == character and preview.key == key
+                    and preview.pid == pid and now() - preview.at < 1 then
+                    forecast, elapsed, phase = preview, 0, "aim"
+                end
             end
         elseif releaseForecast(ball, pid, state) then
             V.preview, V.windup = nil, nil
@@ -1963,7 +3352,7 @@ local Visual = (function()
                 forecast, elapsed, phase = preview, 0, "aim"
             end
         end
-        if not forecast then hide(); return end
+        if not forecast then hide("No current forecast"); return end
         if drawnPhase ~= phase then
             table.clear(drawn)
             table.clear(velocities)
@@ -1973,11 +3362,14 @@ local Visual = (function()
         local trace = forecast.trace
         local anchor = V.sample(trace, elapsed)
         local offset = position - anchor
-        if offset.Magnitude > (if released then 8 else 20) then hide(); return end
+        if offset.Magnitude > (if released then 8 else 20) then hide("Forecast origin changed"); return end
         local remaining = trace.horizon - elapsed
         if remaining < 0.02 then hide(); return end
         local previous = position
         hidden = false
+        V.visible, V.hideReason, V.phase = true, nil, phase
+        local camera = workspace.CurrentCamera
+        local pixelScale = math.tan(math.rad(camera.FieldOfView * 0.5)) * 3 / math.max(camera.ViewportSize.Y, 1)
         for i, part in ipairs(parts) do
             local progress = i / #parts
             local point = V.sample(trace, elapsed + remaining * progress) + offset * ((1 - progress) ^ 2)
@@ -1988,13 +3380,14 @@ local Visual = (function()
             local length = (point - previous).Magnitude
             if length > 0.004 then
                 if not shown[i] then part.Transparency = 0.35; shown[i] = true end
-                part.Size = Vector3.new(0.055, 0.055, length)
+                local width = math.clamp(((previous + point) * 0.5 - camera.CFrame.Position).Magnitude * pixelScale, 0.06, 0.22)
+                part.Size = Vector3.new(width, width, length)
                 part.CFrame = CFrame.lookAt((previous + point) * 0.5, point)
             elseif shown[i] then part.Transparency = 1; shown[i] = false end
             previous = point
         end
         targetMarker.Position = previous
-        targetMarker.Transparency = 0.15
+        targetMarker.Transparency = if trace.stop == "Goal" then 0.15 else 1
         V.drawFrames += 1
         V.drawMs = (os.clock() - began) * 1000
         V.maxDrawMs = math.max(V.maxDrawMs or 0, V.drawMs)
@@ -3492,7 +4885,7 @@ local Glue = (function()
         M.nextAt = os.clock() + 0.12
     end)
     function M.step()
-        if not M.enabled or not cfg.ballGlue then return end
+        if not M.enabled or not cfg.ballGlue or (S.mouseBall and S.mouseBall.active) then return end
         local at, clock = os.clock(), now()
         local character, r, ball = player.Character, root(), Ball.getBall()
         if not character or not r or not ball then reset(); return end
@@ -3522,7 +4915,7 @@ local Glue = (function()
                 if flight and flight.pid == pid and flight.by == ownId then return end
                 if ball:GetAttribute("ReleasedBy") == ownId and clock - (ball:GetAttribute("ReleasedAt") or 0) < 0.9 then return end
                 Grasp.request(true)
-            elseif M.lastOwnedAt and at - M.lastOwnedAt < 2 and at >= (M.nextPoke or 0) then
+            elseif cfg.autoPoke and M.lastOwnedAt and at - M.lastOwnedAt < 2 and at >= (M.nextPoke or 0) then
                 S.pokeCarrier(true)
                 M.nextPoke = at + 0.25
             end
@@ -3530,6 +4923,21 @@ local Glue = (function()
         end
         if not canonical or canonical.pid ~= pid then return end
         M.lastOwnedAt = at
+        local manager = character:FindFirstChildOfClass("ControllerManager")
+        local sensor = manager and manager.GroundSensor
+        if manager and sensor and sensor.SensedPart and manager.ActiveController == manager:FindFirstChild("GroundController") then
+            if not M.nativeGround and M.planned then
+                Dribble.holdTouches(clock)
+                local native = Dribble.kickState()
+                if native and native.pid == pid then native.planner.seg = canonical end
+                Ball.setLocal(canonical)
+            end
+            M.nativeGround = true
+            M.planned = nil
+            table.clear(M.inflight)
+            return
+        end
+        M.nativeGround = false
         local base = canonical
         if M.planned and M.planned.pid == pid and clock - M.planned.t0 < 0.35 and M.planned.seq >= canonical.seq then base = M.planned end
         local outstanding = 0
@@ -3638,6 +5046,823 @@ local Freeze = (function()
 end)()
 S.freezeBall = Freeze
 
+local function makeGoalGuard(deps)
+    local M: any = {enabled = false, sent = 0, accepted = 0, refused = 0, timedOut = 0,
+        forecasts = 0, nextAt = 0, status = "Off"}
+    local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
+    local function vector(v)
+        return typeof(v) == "Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z)
+    end
+    function M.setEnabled(enabled)
+        M.generation = (M.generation or 0) + 1
+        M.enabled = enabled == true
+        M.ball, M.pending, M.attempt, M.lastThreat = nil, nil, nil, nil
+        M.nextAt = 0
+        M.status = if M.enabled then "Watching both goals" else "Off"
+    end
+    function M.matches(record, event)
+        return event ~= nil and finite(event.pid) and event.pid > record.pid and event.by == record.ownId
+            and finite(event.t) and math.abs(event.t - record.clock) < 0.12
+            and vector(event.pos) and (event.pos - record.position).Magnitude < 0.2
+            and vector(event.vel) and (event.vel - record.velocity).Magnitude < 0.2
+    end
+    function M.forecast(ball, position, velocity, spin)
+        if not vector(position) or not vector(velocity) or not vector(spin) or velocity.Magnitude < 0.1 then return nil end
+        local lines = deps.lines()
+        if not lines then return nil end
+        local reach = velocity.Magnitude * 1.7 + 6
+        local near = false
+        for _, line in ipairs(lines) do
+            if finite(line) and math.abs(line - position.X) <= reach then near = true; break end
+        end
+        if not near then return nil end
+        local started = os.clock()
+        local trace = deps.trace(ball, position, velocity, spin, 1.65)
+        M.workMs = (os.clock() - started) * 1000
+        M.maxWorkMs = math.max(M.maxWorkMs or 0, M.workMs)
+        M.forecasts += 1
+        if trace and trace.stop == "Goal" and trace.horizon > 0 and trace.horizon <= 1.4 then return trace end
+        return nil
+    end
+    function M.refuse(pid)
+        local pending = M.pending
+        if not pending or pending.pid ~= pid then return end
+        M.lastRefused = {pid = pid, distance = pending.distance, crossingIn = pending.crossingIn, at = deps.clock()}
+        M.pending = nil
+        M.refused += 1
+        M.nextAt = deps.clock() + 0.35
+        M.status = "Stop refused; watching"
+    end
+    function M.step()
+        if not M.enabled then return end
+        local generation = M.generation
+        local at = deps.clock()
+        local ball, ownId, playable = deps.context()
+        if ball ~= M.ball then
+            M.ball, M.pending, M.attempt = ball, nil, nil
+            M.nextAt = 0
+        end
+        if not ball or not playable or not finite(ownId) or ownId <= 0 then
+            M.pending, M.lastThreat = nil, nil
+            M.status = "Waiting for play"
+            return
+        end
+        local pending = M.pending
+        if pending then
+            local event = deps.event(ball)
+            if M.matches(pending, event) then
+                M.accepted += 1
+                M.lastAccepted = {pid = event.pid, position = event.pos, velocity = event.vel, at = at,
+                    crossingIn = pending.crossingIn, distance = pending.distance,
+                    requestDistance = pending.requestDistance, rewind = pending.rewind}
+                M.pending = nil
+                M.status = "Ball stopped"
+            elseif ball:GetAttribute("PossessionId") ~= pending.pid or ball:GetAttribute("Possessor") ~= 0 then
+                M.pending = nil
+            elseif at - pending.sentAt < 0.3 then
+                return
+            else
+                M.pending = nil
+                M.timedOut += 1
+                M.nextAt = math.max(M.nextAt, at + 0.15)
+            end
+        end
+        if at < M.nextAt then return end
+        M.nextAt = at + 0.1
+        if ball:GetAttribute("Possessor") ~= 0 then
+            M.lastThreat = nil
+            M.status = "Watching both goals"
+            return
+        end
+        local pid = ball:GetAttribute("PossessionId")
+        if not finite(pid) or pid <= 0 then return end
+        local attempt = M.attempt
+        if not attempt or attempt.pid ~= pid then
+            attempt = {pid = pid, count = 0}
+            M.attempt = attempt
+        end
+        if attempt.count >= 3 then return end
+        local position, velocity, spin = deps.sample(deps.now())
+        local trace = M.forecast(ball, position, velocity, spin)
+        if not M.enabled or M.generation ~= generation then return end
+        M.lastThreat = trace and {pid = pid, crossingIn = trace.horizon, endpoint = trace.endpoint, at = at}
+        if not trace then return end
+        local clock = deps.drawnTime()
+        if not finite(clock) then return end
+        local anchor = deps.sample(clock)
+        if not vector(anchor) then return end
+        local selected = deps.pickAnchor and deps.pickAnchor(ball, clock, anchor)
+        if selected then clock, anchor = selected.clock, selected.position end
+        -- Recheck the canonical ball after prediction; never act on a superseded flight.
+        local latestBall, latestId, latestPlayable = deps.context()
+        if deps.currentBall() ~= ball or latestBall ~= ball or latestId ~= ownId or not latestPlayable
+            or ball:GetAttribute("PossessionId") ~= pid
+            or ball:GetAttribute("Possessor") ~= 0 then return end
+        local record = {pid = pid, clock = clock, position = anchor, velocity = Vector3.zero,
+            ownId = ownId, sentAt = deps.clock(), crossingIn = trace.horizon, distance = deps.distance(position),
+            requestDistance = selected and selected.requestDistance, rewind = selected and selected.rewind}
+        M.pending = record
+        attempt.count += 1
+        M.sent += 1
+        M.status = "Stopping goal-bound ball"
+        deps.send(record)
+    end
+    return M
+end
+
+local function pickGoalStopAnchor(snapshot, sample)
+    local function finite(n)return type(n)=="number"and n==n and math.abs(n)<math.huge end
+    local function vector(v)return typeof(v)=="Vector3"and finite(v.X)and finite(v.Y)and finite(v.Z)end
+    if not snapshot or not vector(snapshot.root)or not finite(snapshot.now)or not finite(snapshot.speed)
+        or not finite(snapshot.minSpeed)or not finite(snapshot.lateMax)or not finite(snapshot.seeLate)
+        or not finite(snapshot.eventAt)then return nil end
+    local first=math.max(snapshot.now-snapshot.lateMax+0.2,snapshot.eventAt+0.01)
+    local speed=math.max(snapshot.minSpeed,snapshot.speed)
+    local function candidate(clock,position)
+        if not finite(clock)or clock<first or clock>snapshot.now+0.05 or not vector(position)then return nil end
+        local distance=((position-snapshot.root)*Vector3.new(1,0,1)).Magnitude
+        if distance>speed*(snapshot.now-clock+snapshot.seeLate)+5 then return nil end
+        return {clock=clock,position=position,requestDistance=distance,rewind=math.max(snapshot.now-clock,0)}
+    end
+    local current=candidate(snapshot.drawnClock,snapshot.drawnPosition)
+    if current then return current end
+    local best
+    for _,lag in {0.25,0.5,0.8,1.1,1.4,1.7,1.95}do
+        local clock=snapshot.now-lag
+        if clock<first then continue end
+        local choice=candidate(clock,sample(clock))
+        if choice and(not best or choice.requestDistance<best.requestDistance)then best=choice end
+    end
+    return best
+end
+
+local GoalGuard = (function()
+    local replay = module(client, "InstantReplay")
+    local sim = module(gameModules, "BallSim")
+    local rules = module(gameModules.Dribble, "Rules")
+    local remote = Net:RemoteEvent("DribbleKnock")
+    local state = game:GetService("ReplicatedStorage"):FindFirstChild("ProState")
+    local M
+    M = makeGoalGuard({
+        clock = os.clock, now = now, lines = Contacts.goalLines,
+        sample = Ball.freeSample, drawnTime = Ball.drawnTime, currentBall = Ball.getBall,
+        context = function()
+            local character = player.Character
+            return Ball.getBall(), character and character:GetAttribute("DribbleId"),
+                character ~= nil and root() ~= nil and not replay.playing()
+                and (not state or state:GetAttribute("Phase") == "Play")
+        end,
+        event = function(ball) return sim.decode(ball:GetAttribute("BallSim")) end,
+        pickAnchor = function(ball, clock, position)
+            local current = root()
+            local event = sim.decode(ball:GetAttribute("BallSim"))
+            if not current or not event then return nil end
+            return pickGoalStopAnchor({root = current.Position, speed = current.AssemblyLinearVelocity.Magnitude,
+                now = now(), eventAt = event.t, minSpeed = rules.Server.MinSpeed,
+                lateMax = rules.Server.LateMax, seeLate = rules.Server.SeeLate,
+                drawnClock = clock, drawnPosition = position}, Ball.freeSample)
+        end,
+        distance = function(position)
+            local current = root()
+            return current and (position - current.Position).Magnitude
+        end,
+        trace = function(ball, position, velocity, spin, horizon)
+            local generation = M.generation
+            local physics, budget = Visual.physics(function()
+                return not life.alive() or not M.enabled or M.generation ~= generation or Ball.getBall() ~= ball
+            end, false, M)
+            local prediction = physics.simulate(position, velocity, spin, 0, Flight.params(ball), Ball.groundBallY(position), horizon)
+            return Visual.fromPlan({simulation = prediction, passage = {valid = true}}, budget)
+        end,
+        send = function(record) remote:FireServer(record.pid, record.position, record.velocity, record.clock) end,
+    })
+    life.connect(Net:RemoteEvent("DribbleKnockRefused").OnClientEvent, M.refuse)
+    life.connect(Run.Heartbeat, function()
+        if M.working or not M.enabled then return end
+        local generation = M.generation
+        M.working = true
+        local ok, err = pcall(M.step)
+        M.working = false
+        if not ok and life.alive() and M.enabled and generation == M.generation then
+            M.error = tostring(err); M.setEnabled(false)
+        end
+    end)
+    life.onCleanup(function() M.setEnabled(false) end)
+    M.setEnabled(cfg.goalGuard)
+    return M
+end)()
+S.goalGuard = GoalGuard
+
+do
+local function makeCursorRayPlanner(deps)
+    local path,rules=deps.path,deps.rules
+    local M={}
+    local function finite(n)return type(n)=="number"and n==n and math.abs(n)<math.huge end
+    local function vector(v)return typeof(v)=="Vector3"and finite(v.X)and finite(v.Y)and finite(v.Z)end
+    local flat=Vector3.new(1,0,1)
+    local function depthInReach(origin,direction,centre,radius,wanted)
+        local offset=(origin-centre)*flat
+        local axis=direction*flat
+        local a,b,c=axis:Dot(axis),2*offset:Dot(axis),offset:Dot(offset)-radius*radius
+        if a<1e-8 then return if c<=0 then math.max(wanted,0.8)else nil end
+        local discriminant=b*b-4*a*c
+        if discriminant<0 then return nil end
+        local first,last=(-b-math.sqrt(discriminant))/(2*a),(-b+math.sqrt(discriminant))/(2*a)
+        first=math.max(first,0.8)
+        if last<first then return nil end
+        return math.clamp(wanted,first,last)
+    end
+    function M.prepare(base,snapshot,origin,direction)
+        if not base or not snapshot or not vector(snapshot.root)or not vector(snapshot.velocity)
+            or not finite(snapshot.time)or not vector(origin)or not vector(direction)or direction.Magnitude<0.001 then return nil,"Invalid cursor sample"end
+        direction=direction.Unit
+        local duration=0.9
+        local maximum=(rules.Touch.MaxLaunch+1)*duration+0.95
+        local wanted=math.max((snapshot.root-origin):Dot(direction)+6,0.8)
+        local rejected
+        for _,lag in {0.95,0.8,0.65,0.5,0.35}do
+            local start=math.max(base.t0+0.01,snapshot.time-lag)
+            local from=path.sample(base,start,snapshot.params)
+            local ending=if snapshot.feedForward then snapshot.velocity*flat else Vector3.zero
+            local speed=ending.Magnitude
+            local u=math.clamp((snapshot.time-start)/duration,0,1)
+            if u<0.01 then rejected="Carry begins in the future";continue end
+            local h01,h10,h11=3*u*u-2*u*u*u,u-2*u*u+u*u*u,u*u*u-u*u
+            local offset=Vector3.zero
+            local scale=1
+            if snapshot.time>=start+duration then
+                local distance=if speed>0.0001 then path.roll(speed,snapshot.time-start-duration,snapshot.params)else 0
+                offset=if speed>0.0001 then ending*(distance/speed)else Vector3.zero
+            else
+                offset=(snapshot.velocity*flat)*(h10*duration)+ending*(h11*duration)
+                scale=h01
+            end
+            local depth=depthInReach(origin,direction,from+offset,maximum*scale,wanted)
+            if not depth then rejected="Cursor ray misses carry region";continue end
+            local target=origin+direction*depth
+            from=Vector3.new(from.X,target.Y,from.Z)
+            local meta=table.clone(base)
+            meta.seq,meta.nleg,meta.leg=base.seq+1,0,1
+            meta.part,meta.kind,meta.stride="Sole","Glue",0
+            meta.root,meta.nt=snapshot.root*flat,snapshot.time
+            local endpoint=if snapshot.time>=start+duration then target-offset
+                else from+(target-from-offset)/scale
+            local segment=path.carry(meta,start,from,snapshot.velocity*flat,start+duration,endpoint,ending)
+            local encoded=path.encode(segment)
+            local decoded=path.decode(encoded)
+            if not decoded then rejected="Encoding failed";continue end
+            -- Use the server's minimum reach allowance; a velocity change during the round trip
+            -- must not make an otherwise valid touch depend on the old moving-speed allowance.
+            local accepted,reason=rules.checkTouch(base,decoded,snapshot.time,snapshot.root,0,snapshot.params)
+            if accepted then
+                return {segment=decoded,encoded=encoded,target=target,lag=snapshot.time-start,depth=depth}
+            end
+            rejected=reason
+        end
+        return nil,rejected
+    end
+    function M.matches(prepared,receipt)
+        if not prepared or not receipt then return false end
+        local expected=prepared.segment
+        return receipt.pid==expected.pid and receipt.seq==expected.seq and receipt.kind==expected.kind
+            and math.abs(receipt.t0-expected.t0)<0.0002 and math.abs(receipt.t1-expected.t1)<0.0002
+            and(receipt.p0-expected.p0).Magnitude<0.002 and(receipt.p1-expected.p1).Magnitude<0.002
+            and(receipt.v0-expected.v0).Magnitude<0.002 and(receipt.v1-expected.v1).Magnitude<0.002
+    end
+    return M
+end
+
+local function makeMouseBallPaths(deps)
+    local path, rules = deps.path, deps.rules
+    local flat = Vector3.new(1, 0, 1)
+    local M = {}
+    local function raw(context, start, from, destination, duration, velocity, sequence)
+        local base, snapshot = context.base, context.snapshot
+        local meta = table.clone(base)
+        meta.seq, meta.nleg, meta.leg = sequence or base.seq + 1, 0, 1
+        meta.part, meta.kind, meta.stride = "Sole", "Glue", 0
+        meta.root, meta.nt = snapshot.root * flat, snapshot.time
+        local segment = path.carry(meta, start, from, velocity, start + duration, destination, velocity)
+        local encoded = path.encode(segment)
+        local decoded = path.decode(encoded)
+        if not decoded then return nil, "Invalid carry encoding" end
+        local valid, why = rules.checkTouch(base, decoded, snapshot.time, snapshot.root, 0, snapshot.params)
+        if not valid then return nil, why end
+        return {segment = decoded, encoded = encoded}
+    end
+    function M.seed(context)
+        local base, snapshot = context.base, context.snapshot
+        local from = path.sample(base, snapshot.time, snapshot.params)
+        local anchor = Vector3.new(snapshot.root.X, from.Y, snapshot.root.Z)
+        local velocity = snapshot.velocity * flat
+        return raw(context, snapshot.time, from, anchor + velocity * 0.9, 0.9, velocity)
+    end
+    function M.home(context, pending)
+        local base, snapshot = context.base, context.snapshot
+        local latest = if pending and pending.pid == base.pid and pending.seq > base.seq then pending else base
+        local height = context.footY
+        local destination = Vector3.new(snapshot.root.X, height, snapshot.root.Z)
+        local reason
+        for _, lag in {1.3, 0.95, 0.8, 0.5, 0.25} do
+            local start = math.max(base.t0 + 0.01, latest.t0 + 0.01, snapshot.time - lag)
+            local point = path.sample(base, start, snapshot.params)
+            local from = Vector3.new(point.X, height, point.Z)
+            local duration = math.clamp(snapshot.time - start - 0.03, 0.1, 0.95)
+            local prepared, why = raw(context, start, from, destination, duration, Vector3.zero, math.max(base.seq, latest.seq) + 1)
+            if prepared then
+                local valid = rules.checkTouch(latest, prepared.segment, snapshot.time, snapshot.root, 0, snapshot.params)
+                local current = path.sample(prepared.segment, snapshot.time, snapshot.params)
+                if valid and (current - destination).Magnitude < 0.15 then return prepared end
+            end
+            reason = why or "Cannot join both pending paths"
+        end
+        return nil, reason
+    end
+    return M
+end
+
+local function makeMouseBall(deps)
+    local M: any = {enabled = false, active = false, phase = "Off", sent = 0,
+        accepted = 0, refused = 0, timedOut = 0, nextAt = 0, pauseUntil = 0}
+    local function clear(reason, rollback, authoritative)
+        if rollback and M.context then deps.restore(M.context, authoritative) end
+        M.pending, M.context, M.warmUntil = nil, nil, nil
+        M.active, M.phase = false, reason
+        deps.hold(0)
+    end
+    local function send(context, prepared, kind)
+        local pending = {context = context, prepared = prepared, kind = kind, at = deps.clock()}
+        M.pending, M.context = pending, context
+        deps.predict(context, prepared.segment)
+        local ok, err = pcall(deps.send, prepared.encoded)
+        if not ok then
+            M.error = tostring(err)
+            clear("Retrying", true)
+            M.nextAt = deps.clock() + 0.3
+            return false
+        end
+        M.sent += 1
+        return true
+    end
+    function M.releaseForAction(reason)
+        if not M.active and not M.pending then return false end
+        local context = deps.snapshot(true)
+        local previous = M.pending and M.pending.prepared.segment
+        M.active = false
+        M.pauseUntil = math.max(M.pauseUntil, deps.clock() + 1.2)
+        M.lastAction = reason
+        if context then
+            local prepared, why = deps.home(context, previous)
+            if prepared then
+                M.homeError = nil
+                M.phase = "Returning"
+                -- This lease expires without shortening a native kick's separate hold.
+                deps.hold(deps.serverTime() + 0.25)
+                return send(context, prepared, "home")
+            end
+            M.homeError = why
+        end
+        clear("Paused", true)
+        return false
+    end
+    function M.setEnabled(enabled)
+        enabled = enabled == true
+        if M.enabled == enabled then return end
+        if not enabled then M.releaseForAction("Disabled") end
+        M.enabled = enabled
+        if enabled then M.nextAt, M.pauseUntil = 0, 0; M.phase = "Waiting for ball"
+        elseif not M.pending then clear("Off", false) end
+    end
+    function M.reject(pid, reason, lostAt)
+        local pending = M.pending
+        if not pending or pid ~= pending.prepared.segment.pid then return end
+        M.refused += 1
+        M.lastRefused = {at = deps.clock(), reason = reason, kind = pending.kind}
+        clear(if M.enabled then "Retrying" else "Off", lostAt == nil, reason)
+        M.nextAt = deps.clock() + 0.3
+    end
+    function M.step()
+        if not M.enabled and not M.pending then return end
+        local at = deps.clock()
+        local pending = M.pending
+        if pending then
+            if pending.kind ~= "home" then deps.hold(deps.serverTime() + 0.3) end
+            local context = deps.snapshot(true)
+            if not context or context.ball ~= pending.context.ball or context.character ~= pending.context.character
+                or context.base.pid ~= pending.prepared.segment.pid then
+                clear(if M.enabled then "Waiting for ball" else "Off", false)
+                return
+            end
+            if deps.matches(pending.prepared, context.base) then
+                M.accepted += 1
+                M.lastAccepted = {at = at, kind = pending.kind, seq = context.base.seq}
+                M.pending, M.context = nil, context
+                deps.predict(context, context.base)
+                if pending.kind == "seed" then M.warmUntil = pending.at + 1; M.phase = "Preparing"
+                elseif pending.kind == "home" then
+                    clear(if M.enabled then "Paused" else "Off", false)
+                else M.phase = "Following cursor" end
+            elseif at - pending.at > 0.7 then
+                M.timedOut += 1
+                clear(if M.enabled then "Retrying" else "Off", true)
+                M.nextAt = at + 0.3
+            end
+            -- No artificial render-frame wait: the next packet can follow this ACK.
+            if M.pending then return end
+        end
+        if not M.enabled or at < M.nextAt or at < M.pauseUntil then return end
+        if deps.blocked() then
+            if M.active then M.releaseForAction("Manual action") end
+            return
+        end
+        local context = deps.snapshot(false)
+        if not context then
+            if M.active then clear("Waiting for ball", true) end
+            if deps.acquire and at >= (M.acquireAt or 0) then
+                M.acquireAt = at + 0.25
+                deps.acquire()
+            end
+            return
+        end
+        if not M.active then
+            local prepared, why = deps.seed(context)
+            if not prepared then M.reason, M.nextAt = why, at + 0.15; return end
+            M.active, M.phase = true, "Preparing"
+            deps.hold(deps.serverTime() + 0.3)
+            send(context, prepared, "seed")
+            return
+        end
+        deps.hold(deps.serverTime() + 0.3)
+        if M.warmUntil and at < M.warmUntil then return end
+        M.warmUntil = nil
+        local prepared, why = deps.prepare(context)
+        if not prepared then
+            M.reason = why
+            M.releaseForAction("Resync")
+            return
+        end
+        send(context, prepared, "cursor")
+    end
+    function M.stop()
+        M.enabled = false
+        clear("Off", true)
+    end
+    return M
+end
+
+local MouseBall = (function()
+    local rules = module(gameModules:WaitForChild("Dribble"), "Rules")
+    local replay = module(client, "InstantReplay")
+    local touchRemote = Net:RemoteEvent("DribbleTouch")
+    local pro = game.ReplicatedStorage:FindFirstChild("ProState")
+    local rayPlanner = makeCursorRayPlanner({path = Path, rules = rules})
+    local paths = makeMouseBallPaths({path = Path, rules = rules})
+    local nativeHold = Dribble.holdTouches
+    local externalHold, cursorHold = 0, 0
+    life.override(Dribble, "holdTouches", function(untilTime)
+        externalHold = untilTime
+        return nativeHold(math.max(externalHold, cursorHold))
+    end)
+    local function hold(untilTime)
+        cursorHold = untilTime
+        nativeHold(math.max(externalHold, cursorHold))
+    end
+    local function context(allowAction)
+        if not life.alive() or replay.playing() or (pro and pro:GetAttribute("Phase") ~= "Play") then return nil end
+        if not allowAction and S.busy then return nil end
+        local character, r, ball = player.Character, root(), Ball.getBall()
+        if not character or not r or r.Anchored or not ball or character:GetAttribute("BodyState") ~= "Animated" then return nil end
+        local id = character:GetAttribute("DribbleId")
+        local state = ownState()
+        if type(id) ~= "number" or id <= 0 or not state or ball:GetAttribute("Possessor") ~= id
+            or ball:GetAttribute("PossessionId") ~= state.pid then return nil end
+        local base = Path.decode(ball:GetAttribute("DribblePath"))
+        if not base or base.pid ~= state.pid then return nil end
+        return {character = character, root = r, ball = ball, state = state, base = base,
+            snapshot = {time = now(), root = r.Position, velocity = r.AssemblyLinearVelocity,
+                params = Path.params(ball), feedForward = true}}
+    end
+    local function predict(ctx, segment)
+        local state = ownState()
+        if player.Character == ctx.character and Ball.getBall() == ctx.ball and state and state.pid == segment.pid
+            and ctx.ball:GetAttribute("Possessor") == ctx.character:GetAttribute("DribbleId") then
+            state.planner.seg = segment
+            Ball.setLocal(segment)
+        end
+    end
+    local function restore(ctx, authoritative)
+        if not ctx or player.Character ~= ctx.character or Ball.getBall() ~= ctx.ball then return end
+        local canonical = if type(authoritative) == "string" then Path.decode(authoritative) else nil
+        canonical = canonical or Path.decode(ctx.ball:GetAttribute("DribblePath"))
+        if canonical then predict(ctx, canonical) end
+    end
+    local focused = true
+    local M = makeMouseBall({clock = os.clock, serverTime = now, snapshot = context,
+        hold = hold, send = function(encoded) touchRemote:FireServer(encoded) end,
+        predict = predict, restore = restore, matches = rayPlanner.matches,
+        blocked = function()
+            if not focused or S.busy or (S.collisionHook and S.collisionHook.active) or cfg.ballOrbit or cfg.freezeBall or Input:GetFocusedTextBox() or GuiService.MenuIsOpen
+                or Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then return true end
+            for _, key in {Enum.KeyCode.F, Enum.KeyCode.B, Enum.KeyCode.X, Enum.KeyCode.Q, Enum.KeyCode.C, Enum.KeyCode.Backquote} do
+                if Input:IsKeyDown(key) then return true end
+            end
+            return false
+        end,
+        seed = paths.seed,
+        home = function(ctx, pending)
+            ctx.footY = math.max(Ball.groundBallY(ctx.snapshot.root),
+                ctx.snapshot.root.Y - (ctx.character:GetAttribute("RootHeight") or 4.697) + rules.BALL_RADIUS)
+            return paths.home(ctx, pending)
+        end,
+        prepare = function(ctx)
+            local camera = workspace.CurrentCamera
+            if not camera then return nil, "Camera unavailable" end
+            local mouse
+            if Input.MouseBehavior == Enum.MouseBehavior.LockCenter then mouse = camera.ViewportSize * 0.5
+            else local inset = GuiService:GetGuiInset(); mouse = Input:GetMouseLocation() - inset end
+            local ray = camera:ViewportPointToRay(mouse.X, mouse.Y)
+            return rayPlanner.prepare(ctx.base, ctx.snapshot, ray.Origin, ray.Direction)
+        end,
+        acquire = function()
+            local ball, character = Ball.getBall(), player.Character
+            if not ball or not character or ball:GetAttribute("Possessor") ~= 0 then return end
+            local released = ball:GetAttribute("ReleasedAt")
+            if ball:GetAttribute("ReleasedBy") == character:GetAttribute("DribbleId")
+                and type(released) == "number" and now() - released < 3 then return end
+            if S.lastShot and type(S.lastShot.at) == "number" and now() - S.lastShot.at < 2 then return end
+            if S.lastPass and type(S.lastPass.at) == "number" and now() - S.lastPass.at < 2 then return end
+            Grasp.request(true)
+        end})
+    life.connect(Run.Heartbeat, function()
+        local ok, err = pcall(M.step)
+        if not ok then M.error = tostring(err); M.stop() end
+    end)
+    life.connect(Net:RemoteEvent("DribbleReject").OnClientEvent, M.reject)
+    life.connect(Input.InputBegan, function(key, processed)
+        if processed then return end
+        if key.UserInputType == Enum.UserInputType.MouseButton1 then M.releaseForAction("Manual kick") end
+    end)
+    life.connect(Input.WindowFocusReleased, function() focused = false; M.releaseForAction("Focus lost") end)
+    life.connect(Input.WindowFocused, function() focused = true end)
+    life.onCleanup(M.stop)
+    return M
+end)()
+S.mouseBall = MouseBall
+
+end
+
+
+
+
+do
+local function pickClickedPlayer(candidates, origin, direction, occluded)
+    local winner, closest = nil, math.huge
+    for _, candidate in candidates do
+        local offset = origin - candidate.position
+        local half = candidate.halfSize or Vector3.new(1.8, 4, 1.8)
+        local first, last = 0, math.huge
+        for _, axis in {"X", "Y", "Z"} do
+            local coordinate, travel, radius = offset[axis], direction[axis], half[axis]
+            if math.abs(travel) < 1e-7 then
+                if math.abs(coordinate) > radius then last = -1; break end
+            else
+                local a, b = (-radius - coordinate) / travel, (radius - coordinate) / travel
+                if a > b then a, b = b, a end
+                first, last = math.max(first, a), math.min(last, b)
+                if first > last then break end
+            end
+        end
+        if last >= first and last > 0 and first < closest
+            and not occluded(origin, origin + direction * math.max(first, 0.1), candidate) then
+            winner, closest = candidate, first
+        end
+    end
+    return winner
+end
+
+local function makeCollisionHook(deps)
+    local M: any = {enabled = false, active = false, status = "Off", samples = 0}
+    local function detach(reason)
+        local context = M.context
+        M.active, M.context = false, nil
+        if context then deps.release(context) end
+        M.status = reason or "Waiting for player"
+    end
+    function M.pause(reason) detach(reason or "Paused") end
+    function M.release(reason)
+        detach(reason or (if M.enabled then "Click a player" else "Off"))
+        M.target, M.anchor = nil, nil
+    end
+    function M.setEnabled(enabled)
+        M.enabled = enabled == true
+        if not M.enabled then M.release("Off")
+        elseif not M.target then M.status = "Click a player" end
+        deps.arm(M.enabled)
+    end
+    function M.select(target)
+        if not M.enabled or not target then return false end
+        if M.target == target then M.release(); return false end
+        M.release()
+        M.target, M.status = target, "Connecting"
+        return true
+    end
+    function M.step(_dt)
+        if not M.enabled or not M.target then return end
+        if deps.exists and not deps.exists(M.target) then M.release("Click a player"); return end
+        local snapshot = deps.snapshot(M.target)
+        if not snapshot then detach("Waiting for player"); return end
+        if M.active and (snapshot.character ~= M.context.character or snapshot.model ~= M.context.targetModel) then detach("Reconnecting") end
+        if not M.active then
+            local context = deps.begin(snapshot)
+            if not context then return end
+            M.context, M.lastDirection = context, snapshot.forward
+            M.active, M.status = true, "Holding contact"
+        end
+        local wish = deps.movement() * Vector3.new(1, 0, 1)
+        if wish.Magnitude > 1 then wish = wish.Unit end
+        local moving = wish.Magnitude > 0.01
+        local direction = if moving then wish.Unit else M.lastDirection
+        M.lastDirection = direction
+        M.anchor = snapshot.position + wish * snapshot.speed * 0.15
+        local point = snapshot.position - direction * 0.65
+        point = Vector3.new(point.X, snapshot.height, point.Z)
+        deps.drive(M.context, point, wish * snapshot.speed)
+        M.samples += 1
+        M.lastObserved = {position = snapshot.observed, desired = M.anchor,
+            error = ((M.anchor - snapshot.observed) * Vector3.new(1, 0, 1)).Magnitude,
+            at = deps.clock(), pushing = moving, source = snapshot.source}
+    end
+    function M.stop() M.setEnabled(false) end
+    return M
+end
+local CollisionHook = (function()
+    local codec = module(gameModules, "BodyRelay")
+    local remote = Net:UnreliableRemoteEvent(codec.REMOTE)
+    local actionsClass = module(client.Parent, "InputActions")
+    local actions = actionsClass.new("PoopCollisionHook", {Priority = 3000, Sink = true, Enabled = false})
+    local records, incoming = {}, nil
+    local replay = module(client, "InstantReplay")
+    local pro = game.ReplicatedStorage:FindFirstChild("ProState")
+    local focused = true
+    local function receive(data)
+        if typeof(data) ~= "buffer" or buffer.len(data) < 1 then return end
+        local count = buffer.readu8(data, 0)
+        if buffer.len(data) ~= 1 + count * codec.RECORD then return end
+        local clock = now()
+        for index = 0, count - 1 do
+            local offset = 1 + index * codec.RECORD
+            local id = buffer.readu16(data, offset)
+            local stamp, position, _, velocity = codec.read(data, offset + 2)
+            local stampTime = codec.unstamp(stamp, clock)
+            if codec.finite(position) and codec.finite(velocity) and (not records[id] or stampTime >= records[id].time) then
+                records[id] = {position = position, velocity = velocity,
+                    time = stampTime, at = os.clock()}
+            end
+        end
+    end
+    local function arm(enabled)
+        actions:SetEnabled(enabled)
+        if enabled and incoming then return end
+        if incoming then incoming:Disconnect(); incoming = nil end
+        table.clear(records)
+        if enabled then incoming = remote.OnClientEvent:Connect(receive) end
+    end
+    local function movement()
+        if Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return Vector3.zero end
+        local camera = workspace.CurrentCamera
+        if not camera then return Vector3.zero end
+        local forward = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
+        if forward.Magnitude < 0.01 then forward = Vector3.new(0, 0, -1) end
+        forward = forward.Unit
+        local right = forward:Cross(Vector3.yAxis)
+        local z = (if Input:IsKeyDown(Enum.KeyCode.W) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
+        local x = (if Input:IsKeyDown(Enum.KeyCode.D) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
+        local wish = forward * z + right * x
+        return if wish.Magnitude > 1 then wish.Unit else wish
+    end
+    local function snapshot(target)
+        if not focused or not life.alive() or S.busy or cfg.fly or replay.playing() or Input:GetFocusedTextBox()
+            or GuiService.MenuIsOpen or (pro and pro:GetAttribute("Phase") ~= "Play") then return nil end
+        local character, r = player.Character, root()
+        local model = target and target.Character
+        local tr = model and model:FindFirstChild("Root")
+        local id = target and target:GetAttribute(codec.ID_ATTR)
+        local record = id and records[id]
+        local manager = character and character:FindFirstChildOfClass("ControllerManager")
+        local animator = character and Mannequin.getAnimator(character)
+        if not r or r.Anchored or not isnetworkowner(r) or not tr or not manager
+            or not animator or not animator.body or animator.body.active then return nil end
+        local fresh = record and os.clock() - record.at <= 0.75
+        local observed = if fresh then record.position else tr.Position
+        local position = if fresh then record.position + record.velocity * math.clamp(now() - record.time, 0, 0.12) else tr.Position
+        if model:GetAttribute("BodyState") ~= "Animated" then
+            local pelvis = model:FindFirstChild("Pelvis")
+            if pelvis and pelvis:IsA("BasePart") and (pelvis.Position - tr.Position).Magnitude < 15 then position = pelvis.Position end
+        end
+        if not codec.finite(position) then return nil end
+        local forward = r.CFrame.LookVector * Vector3.new(1, 0, 1)
+        if forward.Magnitude < 0.01 then forward = Vector3.xAxis end
+        return {character = character, root = r, manager = manager, target = target, model = model,
+            position = position, observed = observed, height = position.Y,
+            speed = math.clamp(tonumber(cfg.hookSpeed) or 100, 20, 200), forward = forward.Unit,
+            source = if fresh then "server" else "replica"}
+    end
+    local M = makeCollisionHook({clock = os.clock, arm = arm, snapshot = snapshot, movement = movement,
+        exists = function(target) return target.Parent == Players end,
+        begin = function(sample)
+            local context = {character = sample.character, root = sample.root, manager = sample.manager,
+                targetModel = sample.model, controller = sample.manager.ActiveController or sample.manager:FindFirstChild("GroundController"), mouseWasEnabled = S.mouseBall.enabled}
+            if context.mouseWasEnabled then S.mouseBall.setEnabled(false)
+            else S.mouseBall.releaseForAction("Player hook") end
+            return context
+        end,
+        drive = function(context, point, velocity)
+            if player.Character ~= context.character or not context.root.Parent then return end
+            context.manager.ActiveController = nil
+            context.root.CFrame = CFrame.new(point) * context.root.CFrame.Rotation
+            context.root.AssemblyLinearVelocity = velocity
+            context.root.AssemblyAngularVelocity = Vector3.zero
+            context.point, context.velocity = point, velocity
+        end,
+        release = function(context)
+            local manager = context.manager
+            local controller = context.controller or (manager and manager:FindFirstChild("GroundController"))
+            if manager and manager.Parent and manager.ActiveController == nil and controller
+                and controller.Parent == manager and not (S.fly and S.fly.active) then manager.ActiveController = controller end
+            if player.Character == context.character and context.root.Parent and isnetworkowner(context.root) then
+                context.root.AssemblyLinearVelocity = Vector3.new(0, context.root.AssemblyLinearVelocity.Y, 0)
+            end
+            if context.mouseWasEnabled and cfg.mouseBall and life.alive() then S.mouseBall.setEnabled(true) end
+        end})
+    local function pointerBlocked(mouse)
+        local ui = S.window and S.window.Gui
+        if ui and ui.Enabled then
+            local uiMouse = if ui.IgnoreGuiInset then mouse + GuiService:GetGuiInset() else mouse
+            for _, item in ui:GetChildren() do
+                if item:IsA("GuiObject") and item.Visible and item.BackgroundTransparency < 1 then
+                    local at, size = item.AbsolutePosition, item.AbsoluteSize
+                    if uiMouse.X >= at.X and uiMouse.X <= at.X + size.X and uiMouse.Y >= at.Y and uiMouse.Y <= at.Y + size.Y then return true end
+                end
+            end
+        end
+        local playerGui = player:FindFirstChildOfClass("PlayerGui")
+        if playerGui then
+            for _, item in playerGui:GetGuiObjectsAtPosition(mouse.X, mouse.Y) do
+                if item:IsA("GuiButton") and item.Visible then return true end
+            end
+        end
+        return false
+    end
+    function M.click()
+        if not M.enabled or Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return end
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local inset = GuiService:GetGuiInset()
+        local mouse = Input:GetMouseLocation() - inset
+        if pointerBlocked(mouse) then return end
+        local ray = camera:ViewportPointToRay(mouse.X, mouse.Y)
+        local candidates, models = {}, {}
+        for _, other in Players:GetPlayers() do
+            local model = other.Character
+            local r = model and model:FindFirstChild("Root")
+            if model then models[#models + 1] = model end
+            if other ~= player and r and model:GetAttribute("Team") ~= nil then
+                local animator = Mannequin.getAnimator(model)
+                local position = if animator and typeof(animator.visPos) == "Vector3" then animator.visPos
+                    else r.Position + (if animator then animator.visualOffset or Vector3.zero else Vector3.zero)
+                candidates[#candidates + 1] = {player = other, position = position}
+            end
+        end
+        local params = RaycastParams.new()
+        params.FilterType, params.FilterDescendantsInstances, params.RespectCanCollide = Enum.RaycastFilterType.Exclude, models, true
+        local picked = pickClickedPlayer(candidates, ray.Origin, ray.Direction, function(origin, point)
+            local hit = workspace:Raycast(origin, point - origin, params)
+            return hit ~= nil and (hit.Position - point).Magnitude > 0.2
+        end)
+        M.select(picked and picked.player)
+    end
+    actions:Bind("Grab", {Bindings = {Enum.KeyCode.MouseLeftButton}, Pressed = M.click})
+    actions:Bind("Release", {Bindings = {Enum.KeyCode.V}, Pressed = function() M.release() end})
+    life.connect(Run.PreSimulation, function(dt)
+        local ok, err = pcall(M.step, dt)
+        if not ok then M.error = tostring(err); M.release("Click a player") end
+    end)
+    life.connect(Run.PostSimulation, function()
+        local context = M.active and M.context
+        if context and context.point and player.Character == context.character and context.root.Parent then
+            context.root.CFrame = CFrame.new(context.point) * context.root.CFrame.Rotation
+            context.root.AssemblyLinearVelocity = context.velocity
+            context.root.AssemblyAngularVelocity = Vector3.zero
+        end
+    end)
+    life.connect(Input.WindowFocusReleased, function() focused = false; M.pause("Paused") end)
+    life.connect(Input.WindowFocused, function() focused = true end)
+    life.onCleanup(function() M.stop(); actions:Destroy() end)
+    return M
+end)()
+S.collisionHook = CollisionHook
+
+end
 
 local PokeRecovery: any = {steps = 0, calls = 0, lateWindow = module(gameModules.Dribble, "Rules").Server.LateMax}
 function PokeRecovery.releaseMatches(record, release)
@@ -3683,49 +5908,46 @@ function PokeRecovery.allowed(record, context)
         and context.distance <= 14 and context.height <= 12
 end
 
-do
-    local original = Mannequin.shapeMove
-    life.override(Mannequin, "shapeMove", function(input)
-        PokeRecovery.calls += 1
-        local function native() return if original then original(input) else input end
-        local record = S.lastPoke
-        if not record or not record.recoveryUntil or now() >= record.recoveryUntil then return native() end
-        local ball, character, r = Ball.getBall(), player.Character, root()
-        local position, velocity = Ball.freeState()
-        if not ball or not r or not position then return native() end
-        local delta = (position - r.Position) * Vector3.new(1, 0, 1)
-        local state = game:GetService("ReplicatedStorage"):FindFirstChild("ProState")
-        local flight = Flight.decode(ball:GetAttribute("KickFlight"))
-        local context = {at = now(), releasedBy = ball:GetAttribute("ReleasedBy"), ownId = character:GetAttribute("DribbleId"),
-            freshShot = flight ~= nil and flight.by == record.ownId and flight.t >= record.at - 0.05, enabled = cfg.autoPoke, busy = S.busy or Input:GetFocusedTextBox() ~= nil or GuiService.MenuIsOpen,
-            owned = ownState() ~= nil, keeper = character:GetAttribute("Role") == "Goalkeeper", animated = character:GetAttribute("BodyState") == "Animated",
-            sameBall = ball == record.ball, pid = ball:GetAttribute("PossessionId"), owner = ball:GetAttribute("Possessor") or 0,
-            source = Ball.getSource(), playing = not state or state:GetAttribute("Phase") == "Play", distance = delta.Magnitude,
-            height = position.Y - (Ball.groundBallY(position) - 0.84)}
-        PokeRecovery.lastContext = context
-        if not PokeRecovery.allowed(record, context) then return native() end
-        local wished = Vector3.zero
-        if delta.Magnitude > 2 then
-            local lead = position + (velocity or Vector3.zero) * Vector3.new(1, 0, 1) * 0.08
-            local toward = (lead - r.Position) * Vector3.new(1, 0, 1)
-            if toward.Magnitude > 0.01 then wished = toward.Unit end
-        end
-        local camera = workspace.CurrentCamera
-        if not camera then return native() end
-        local forward = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
-        local right = camera.CFrame.RightVector * Vector3.new(1, 0, 1)
-        if forward.Magnitude < 0.01 or right.Magnitude < 0.01 then return native() end
-        forward, right = forward.Unit, right.Unit
-        local determinant = right.X * forward.Z - right.Z * forward.X
-        if math.abs(determinant) < 0.001 then return native() end
-        local movement = Vector2.new((wished.X * forward.Z - wished.Z * forward.X) / determinant,
-            (right.X * wished.Z - right.Z * wished.X) / determinant)
-        PokeRecovery.steps += 1
-        record.recoverySteps = (record.recoverySteps or 0) + 1
-        return if original then original(movement) else movement
-    end)
-end
 S.pokeRecovery = PokeRecovery
+
+local ReplayAccess = (function()
+    local M: any = {skipped = 0}
+    local replay = module(client, "InstantReplay")
+    local finish
+    do
+        local ok, candidate = pcall(debug.getupvalue, replay.stopLocal, 2)
+        if ok and type(candidate) == "function" and debug.info(candidate, "n") == "finish"
+            and debug.info(candidate, "s"):find("InstantReplay", 1, true) then finish = candidate end
+    end
+    function M.skip()
+        if not life.alive() or not replay.playing() then return false end
+        local ok, current = pcall(debug.getupvalue, replay.stopLocal, 1)
+        if not ok or type(current) ~= "table" or current.ended or not finish then return false end
+        -- Native cleanup restores the camera, hidden live models and original input actions.
+        finish(current)
+        M.skipped += 1
+        M.lastId = current.plan and current.plan.id
+        return true
+    end
+    if finish then
+        for _, fn in ipairs(filtergc("function", {Name = "skip"}, false)) do
+            if debug.info(fn, "s"):find("Client.Game.InstantReplay", 1, true) then
+                local original
+                local replacement = function(...)
+                    if life.alive() and replay.playing() and M.skip() then return end
+                    return original(...)
+                end
+                original = hookfunction(fn, replacement)
+                life.onCleanup(function() hookfunction(fn, original) end)
+                M.installed = true
+                break
+            end
+        end
+    end
+    return M
+end)()
+S.replayAccess = ReplayAccess
+
 
 Reborn.NotificationsEnabled = cfg.notifications
 local okWindow, window = pcall(Reborn.CreateWindow, Reborn, {Title = "Ragdoll Soccer - " .. S.version, Size = Vector2.new(620, 410), Parent = player:WaitForChild("PlayerGui")})
@@ -3759,6 +5981,26 @@ dotOutline.Parent = aimDot
 aimGui.Parent = player.PlayerGui
 life.onCleanup(function() aimGui:Destroy() end)
 notifySink = function(title, message) Reborn:Notify({Title = title, Description = message, Duration = 3}) end
+do
+    -- Reborn's compact icon map omits Lucide "send"; extend that map before creating the tab.
+    local function mapFrom(fn)
+        for index = 1, 24 do
+            local ok, value = pcall(debug.getupvalue, fn, index)
+            if ok and type(value) == "table" and type(rawget(value, "crosshair")) == "table" then return value end
+            if ok and type(value) == "function" and debug.info(value, "n") == "icon" then
+                for slot = 1, 8 do
+                    local found, candidate = pcall(debug.getupvalue, value, slot)
+                    if found and type(candidate) == "table" and type(rawget(candidate, "crosshair")) == "table" then return candidate end
+                end
+            end
+        end
+        return nil
+    end
+    local ok, addTab = pcall(debug.getupvalue, window.Tab, 1)
+    local icons = ok and type(addTab) == "function" and mapFrom(addTab)
+    if icons and not icons.send then life.override(icons, "send", {16898613699, 967, 857}) end
+end
+
 local function tab(name, icon)
     local result = window:Tab(name, icon)
     result:SetColumns(2)
@@ -3766,6 +6008,7 @@ local function tab(name, icon)
     return result
 end
 local shootingTab = tab("Shooting", "crosshair")
+local passingTab = tab("Passing", "send")
 local keeperTab = tab("Keeper", "shield-check")
 local playerTab = tab("Player", "user")
 local visualsTab = tab("Visuals", "eye")
@@ -3804,6 +6047,14 @@ dropdown(aiming, "Aim", "corner", corners)
 slider(aiming, "Spin", "spin", 0, 70, 1)
 toggle(aiming, "Reduce shot spread", "assist")
 
+local passingSection = passingTab:Section("Passing")
+toggle(passingSection, "Passing (B)", "passing")
+toggle(passingSection, "Auto pass", "autoPass")
+dropdown(passingSection, "Pass type", "passType", {"Auto", "Ground", "Lofted"})
+local passAim = passingTab:Section("Target")
+toggle(passAim, "Show receiver", "passVisual")
+passAim:Button({Text = "Pass now", Callback = function() Passing.fire(false) end})
+
 local keeper = keeperTab:Section("Keeper")
 toggle(keeper, "Auto GK (H)", "autoGK")
 toggle(keeper, "Positioning", "gkPosition")
@@ -3814,7 +6065,11 @@ toggle(keeperSession, "Rejoin as GK", "rejoinGK")
 local movement = playerTab:Section("Movement")
 toggle(movement, "Speed boost", "speedEnabled", applySpeed)
 slider(movement, "Speed multiplier", "speed", 0.5, 4, 0.1, applySpeed)
+toggle(movement, "Fly", "fly", function(enabled) S.collisionHook.release("Fly"); Fly.setEnabled(enabled) end)
+slider(movement, "Fly speed", "flySpeed", 5, 200, 1)
 toggle(movement, "Always sprint", "sprint")
+toggle(movement, "No slide cooldown", "noSlideCooldown", Cooldowns.apply)
+toggle(movement, "No poke cooldown", "noPokeCooldown", Cooldowns.apply)
 movement:Button({Text = "Reset movement", Callback = function()
     changed("speedEnabled", false)
     changed("sprint", false)
@@ -3826,6 +6081,7 @@ local ball = playerTab:Section("Ball")
 toggle(ball, "Auto poke", "autoPoke")
 ball:Button({Text = "Poke", Callback = function() S.pokeCarrier(false) end})
 toggle(ball, "Freeze loose ball", "freezeBall", function(enabled) if enabled then if S.controls.ballOrbit then S.controls.ballOrbit:Set(false, true) end; if S.controls.ballGlue then S.controls.ballGlue:Set(false, true) end end; Freeze.setEnabled(enabled) end)
+toggle(ball, "Goal guard (both goals)", "goalGuard", GoalGuard.setEnabled)
 local orbitSection = playerTab:Section("Ball control")
 toggle(orbitSection, "Ball glue", "ballGlue", Glue.setEnabled)
 toggle(orbitSection, "Ball orbit", "ballOrbit", Orbit.setEnabled)
@@ -3833,6 +6089,20 @@ slider(orbitSection, "Grab range", "ballGrabRange", 4, 32, 0.5, Orbit.applyVisua
 slider(orbitSection, "Orbit radius", "orbitRadius", 2.5, 7, 0.5, Orbit.applyVisual)
 slider(orbitSection, "Orbit speed", "orbitSpeed", 4, 90, 1)
 toggle(orbitSection, "Show reach", "ballHitboxVisual", Orbit.applyVisual)
+local tricksSection = playerTab:Section("Tricks")
+toggle(tricksSection, "Collision hook (click)", "collisionHook", S.collisionHook.setEnabled)
+slider(tricksSection, "Hook speed", "hookSpeed", 20, 200, 5)
+tricksSection:Button({Text = "Let go (V)", Callback = function() S.collisionHook.release() end})
+toggle(tricksSection, "Mouse ball", "mouseBall", function(enabled)
+    if enabled then
+        S.collisionHook.release("Mouse ball")
+        for _, key in {"ballOrbit", "freezeBall"} do
+            if S.controls[key] then S.controls[key]:Set(false, true) end
+        end
+    end
+    S.mouseBall.setEnabled(enabled)
+end)
+dropdown(tricksSection, "Move (`)", "shotMove", shotMoves)
 local protectionSection = playerTab:Section("Protection")
 toggle(protectionSection, "Anti ragdoll", "antiRagdoll")
 toggle(protectionSection, "Anti slide", "antiSlide")
@@ -3867,6 +6137,12 @@ if retainedClosed then window:SetVisible(false) end
 local function onKeyInput(key, processed)
     if processed or Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return end
     if key.KeyCode == Enum.KeyCode.RightShift then window:Toggle(); return end
+    if key.KeyCode == Enum.KeyCode.F or key.KeyCode == Enum.KeyCode.B or key.KeyCode == Enum.KeyCode.Space
+        or key.KeyCode == Enum.KeyCode.X or key.KeyCode == Enum.KeyCode.Q or key.KeyCode == Enum.KeyCode.C then
+        S.collisionHook.release("Player action")
+    end
+    if key.KeyCode == Enum.KeyCode.Space and ReplayAccess.skip() then return end
+    if key.KeyCode == Enum.KeyCode.Space and cfg.fly then return end
     if key.KeyCode == Enum.KeyCode.Space and cfg.jumpEnabled then Jump.fire(); return end
     if key.KeyCode == Enum.KeyCode.F then Orbit.suspendUntil = os.clock() + 0.9; Glue.suspendUntil = os.clock() + 0.9 end
     if key.KeyCode == Enum.KeyCode.H then
@@ -3874,22 +6150,46 @@ local function onKeyInput(key, processed)
         S.controls.autoGK:Set(cfg.autoGK, false)
         return
     end
+    if key.KeyCode == Enum.KeyCode.B and cfg.passing then
+        S.mouseBall.releaseForAction("Pass")
+        Passing.fire(false); return
+    end
+    if key.KeyCode == Enum.KeyCode.X or key.KeyCode == Enum.KeyCode.Q or key.KeyCode == Enum.KeyCode.C then
+        S.mouseBall.releaseForAction("Player action")
+    end
     if key.KeyCode == Enum.KeyCode.F and cfg.shooting then S.shoot(false) end
 end
 S.handleInput = onKeyInput
 life.connect(Input.InputBegan, onKeyInput)
+do
+    local actions = game:GetService("ContextActionService")
+    local actionName = "PoopSoccerTrick"
+    local function handleTrick(_, state)
+        if Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return Enum.ContextActionResult.Pass end
+        if state == Enum.UserInputState.Begin then
+            S.collisionHook.release("Trick")
+            S.mouseBall.releaseForAction("Trick")
+            task.spawn(ShotMove.perform, false)
+        end
+        return Enum.ContextActionResult.Sink
+    end
+    ShotMove.handleKey = handleTrick
+    actions:BindActionAtPriority(actionName, handleTrick, false, 3000, Enum.KeyCode.Backquote)
+    life.onCleanup(function() actions:UnbindAction(actionName) end)
+end
 
 local pokeElapsed = 0
 life.connect(Run.Heartbeat, function(dt)
     pokeElapsed += dt
     if pokeElapsed < 0.05 then return end
     pokeElapsed = 0
-    if cfg.autoPoke then
+    if cfg.autoPoke and not S.collisionHook.active then
         local ok, err = pcall(S.pokeCarrier, true)
         if not ok then S.pokeError = tostring(err) end
     end
 end)
 Glue.setEnabled(cfg.ballGlue)
+S.mouseBall.setEnabled(cfg.mouseBall)
+S.collisionHook.setEnabled(cfg.collisionHook)
 save()
-notify("Ragdoll Soccer", "F: shoot | H: keeper | Right Shift: menu")
 return S
