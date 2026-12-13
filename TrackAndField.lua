@@ -5,6 +5,7 @@ local UIS = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local RS = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
 local VIM = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 local env = getgenv()
@@ -24,7 +25,7 @@ local function loadOptions()
         javelin = true,
         highJump = true,
         vault = true,
-        effects = false,
+        effects = true,
         turnAlerts = true,
     }
 
@@ -623,19 +624,58 @@ local function raceStep(now, char, root)
     if runningRequested() and remaining > 0 and speed < target - boost * 0.25 then runTap(now) end
 end
 
+local function reduceVisualProperty(item, property, value)
+    local current = item[property]
+    if current == value then return end
+
+    local original = effects[item]
+    if not original then
+        original = {}
+        effects[item] = original
+    end
+    if original[property] == nil then
+        original[property] = current
+    end
+    item[property] = value
+end
+
 local function disableVisualEffect(item)
-    if item:IsA("ParticleEmitter") or item:IsA("Trail") or item:IsA("PostEffect") then
-        local enabled = item.Enabled
-        if effects[item] == nil then effects[item] = enabled end
-        if enabled then item.Enabled = false end
+    if item:IsA("Terrain") then
+        reduceVisualProperty(item, "WaterWaveSize", 0)
+        reduceVisualProperty(item, "WaterWaveSpeed", 0)
+        reduceVisualProperty(item, "WaterReflectance", 0)
+    elseif item:IsA("BasePart") then
+        reduceVisualProperty(item, "CastShadow", false)
+    elseif item:IsA("Light") then
+        reduceVisualProperty(item, "Shadows", false)
+    elseif item:IsA("ParticleEmitter") or item:IsA("Trail") or item:IsA("PostEffect")
+        or item:IsA("Smoke") or item:IsA("Fire") or item:IsA("Sparkles") or item:IsA("Clouds") then
+        reduceVisualProperty(item, "Enabled", false)
     end
 end
+
 local function setEffectReduction(on)
     if on then
-        for _, item in ipairs(workspace:GetDescendants()) do disableVisualEffect(item) end
-        for _, item in ipairs(game:GetService("Lighting"):GetChildren()) do disableVisualEffect(item) end
+        reduceVisualProperty(Lighting, "GlobalShadows", false)
+        for _, item in ipairs(workspace:GetDescendants()) do
+            disableVisualEffect(item)
+        end
+        for _, item in ipairs(Lighting:GetDescendants()) do
+            disableVisualEffect(item)
+        end
     else
-        for item, value in pairs(effects) do if item.Parent then item.Enabled = value end end
+        for item, original in pairs(effects) do
+            for property, value in pairs(original) do
+                if item.Parent then
+                    local ok, err = pcall(function()
+                        item[property] = value
+                    end)
+                    if not ok then
+                        warn("Track & Field graphics restore: " .. tostring(err))
+                    end
+                end
+            end
+        end
         table.clear(effects)
     end
 end
@@ -703,7 +743,7 @@ local function populateMenu(menuWindow)
     addOptionToggle(jumps, "High jump", "highJump")
     addOptionToggle(jumps, "Pole vault", "vault")
     addOptionToggle(throws, "Javelin", "javelin")
-    addOptionToggle(visualsSection, "Reduce effects", "effects")
+    addOptionToggle(visualsSection, "Low graphics", "effects")
     addOptionToggle(controlsSection, "Turn alerts", "turnAlerts")
     controlsSection:Button({Text = "Pause / resume (P)", Callback = function() paused = not paused; releaseAll() end})
     controlsSection:Button({Text = "Unload", Callback = api.destroy})
@@ -800,7 +840,7 @@ connect(UIS.InputEnded, function(input)
     end
 end)
 connect(workspace.DescendantAdded, function(item) if options.effects then disableVisualEffect(item) end end)
-connect(game:GetService("Lighting").ChildAdded, function(item) if options.effects then disableVisualEffect(item) end end)
+connect(Lighting.DescendantAdded, function(item) if options.effects then disableVisualEffect(item) end end)
 local lastError = 0
 connect(RunService.Heartbeat, function(dt)
     if not alive then return end
