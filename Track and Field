@@ -608,26 +608,16 @@ function api.destroy()
     if library then library:Destroy() end
     if env.TrackFieldV1 == api then env.TrackFieldV1 = nil end
 end
-function api.showMenu()
-    if window and window.Gui and window.Gui.Parent then
-        window.Gui.Enabled = true
-        window:SetVisible(true)
-        return
-    end
-    if library then library:Destroy() end
-    library = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")))()
-    library.NotificationsEnabled = false
-    window = library:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
-    window.ToggleKey = "Right Shift"
-    local track = window:Tab("Track", "zap")
+local function populateMenu(menuWindow)
+    local track = menuWindow:Tab("Track", "zap")
     track:SetColumns(2)
     local running = track:Section("Running")
     local timing = track:Section("Timing")
-    local field = window:Tab("Field", "target")
+    local field = menuWindow:Tab("Field", "target")
     field:SetColumns(2)
     local jumps = field:Section("Jumps")
     local throws = field:Section("Throws")
-    local settings = window:Tab("Settings", "settings")
+    local settings = menuWindow:Tab("Settings", "settings")
     settings:SetColumns(2)
     local visualsSection = settings:Section("Visuals")
     local controlsSection = settings:Section("Controls")
@@ -660,6 +650,20 @@ function api.showMenu()
     addOptionToggle(controlsSection, "Turn alerts", "turnAlerts")
     controlsSection:Button({Text = "Pause / resume (P)", Callback = function() paused = not paused; releaseAll() end})
     controlsSection:Button({Text = "Unload", Callback = api.destroy})
+end
+
+function api.showMenu()
+    if window and window.Gui and window.Gui.Parent then
+        window.Gui.Enabled = true
+        window:SetVisible(true)
+        return
+    end
+    if library then library:Destroy() end
+    library = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")))()
+    library.NotificationsEnabled = false
+    window = library:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
+    window.ToggleKey = "Right Shift"
+    populateMenu(window)
 end
 api.metrics, api.options = metrics, options
 api.test = {simulate = simulate, chooseSpeed = chooseSpeed, turnCandidate = turnCandidate, fieldQueueCandidate = fieldQueueCandidate}
