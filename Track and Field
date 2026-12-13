@@ -598,14 +598,29 @@ local function setEffectReduction(on)
         table.clear(effects)
     end
 end
+local function disconnectAll()
+    for _, connection in ipairs(connections) do
+        connection:Disconnect()
+    end
+    table.clear(connections)
+end
+
+local function destroyMenu()
+    if library then
+        library:Destroy()
+    end
+    library = nil
+    window = nil
+end
+
 local api = {}
 function api.destroy()
     if not alive then return end
     alive = false
     releaseAll()
-    for _, c in ipairs(connections) do c:Disconnect() end
+    disconnectAll()
     setEffectReduction(false)
-    if library then library:Destroy() end
+    destroyMenu()
     if env.TrackFieldV1 == api then env.TrackFieldV1 = nil end
 end
 local function populateMenu(menuWindow)
@@ -653,12 +668,13 @@ local function populateMenu(menuWindow)
 end
 
 function api.showMenu()
+    if not alive then return end
     if window and window.Gui and window.Gui.Parent then
         window.Gui.Enabled = true
         window:SetVisible(true)
         return
     end
-    if library then library:Destroy() end
+    destroyMenu()
     library = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")))()
     library.NotificationsEnabled = false
     window = library:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
