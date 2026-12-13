@@ -163,9 +163,17 @@ local function releaseAll()
     if startHolding then startDone = true end
     startHolding = false
 end
+local blockingMenuAttributes = {
+    "LocalCharacterSelectOpen",
+    "LocalCustomizeMenuOpen",
+    "LocalShopMenuOpen",
+    "LocalStatsOpen",
+    "LocalRankRevealOpen",
+}
+
 local function blocked()
     if paused or not focused or UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return true end
-    for _, key in ipairs({"LocalCharacterSelectOpen", "LocalCustomizeMenuOpen", "LocalShopMenuOpen", "LocalStatsOpen", "LocalRankRevealOpen"}) do
+    for _, key in ipairs(blockingMenuAttributes) do
         if player:GetAttribute(key) then return true end
     end
     return false
@@ -174,13 +182,17 @@ local function mouseSafe(point)
     local pg = player:FindFirstChildOfClass("PlayerGui")
     if not pg then return false end
     for _, object in ipairs(pg:GetGuiObjectsAtPosition(point.X, point.Y)) do
-        if isGuiVisible(object) and (object:IsA("GuiButton") or object:IsA("TextBox") or object:IsA("ScrollingFrame")) then return false end
+        if (object:IsA("GuiButton") or object:IsA("TextBox") or object:IsA("ScrollingFrame")) and isGuiVisible(object) then return false end
     end
-    if window and window.Gui and window.Gui.Parent then
-        for _, item in ipairs(window.Gui:GetChildren()) do
+    local gui = window and window.Gui
+    if gui and gui.Parent then
+        local inset
+        for _, item in ipairs(gui:GetChildren()) do
             if item:IsA("GuiObject") and isGuiVisible(item) then
                 local p, s = item.AbsolutePosition, item.AbsoluteSize
-                local inset = window.Gui.IgnoreGuiInset and Vector2.zero or GuiService:GetGuiInset()
+                if not inset then
+                    inset = gui.IgnoreGuiInset and Vector2.zero or GuiService:GetGuiInset()
+                end
                 p += inset
                 if point.X >= p.X and point.X <= p.X + s.X and point.Y >= p.Y and point.Y <= p.Y + s.Y then return false end
             end
