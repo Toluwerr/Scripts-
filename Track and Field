@@ -106,6 +106,24 @@ local heldMouse, heldSpace, mousePoint, releaseAt = false, false, nil, 0
 local manualHeld, heldRunTrigger, triggerReleaseAt = false, false, 0
 local manualBlockedByUI = false
 local metrics = {clicks = 0, jumps = 0, target = 0, remaining = 0, errors = 0}
+local frameMetrics = {samples = 0, heartbeatHz = 0, averageFrameMs = 0, worstFrameMs = 0, slowFrames = 0}
+local frameCount, frameElapsed, frameWorst, frameSlow = 0, 0, 0, 0
+
+local function recordFrame(dt)
+    if dt <= 0 then return end
+    frameCount += 1
+    frameElapsed += dt
+    if dt > frameWorst then frameWorst = dt end
+    if dt > 1 / 30 then frameSlow += 1 end
+    if frameElapsed < 1 then return end
+
+    frameMetrics.samples = frameCount
+    frameMetrics.heartbeatHz = frameCount / frameElapsed
+    frameMetrics.averageFrameMs = frameElapsed * 1000 / frameCount
+    frameMetrics.worstFrameMs = frameWorst * 1000
+    frameMetrics.slowFrames = frameSlow
+    frameCount, frameElapsed, frameWorst, frameSlow = 0, 0, 0, 0
+end
 local clock = os.clock
 local lastTap, lastJump = -math.huge, -math.huge
 local nextPlan, target = 0, topSpeed
@@ -607,8 +625,9 @@ end
 
 local function disableVisualEffect(item)
     if item:IsA("ParticleEmitter") or item:IsA("Trail") or item:IsA("PostEffect") then
-        if effects[item] == nil then effects[item] = item.Enabled end
-        item.Enabled = false
+        local enabled = item.Enabled
+        if effects[item] == nil then effects[item] = enabled end
+        if enabled then item.Enabled = false end
     end
 end
 local function setEffectReduction(on)
@@ -741,6 +760,7 @@ function api.showMenu()
     end
 end
 api.metrics, api.options = metrics, options
+api.frameMetrics = frameMetrics
 api.test = {simulate = simulate, chooseSpeed = chooseSpeed, turnCandidate = turnCandidate, fieldQueueCandidate = fieldQueueCandidate}
 api.diagnostics = function()
     return {manualHeld = manualHeld, physicalDown = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1),
@@ -784,6 +804,7 @@ connect(game:GetService("Lighting").ChildAdded, function(item) if options.effect
 local lastError = 0
 connect(RunService.Heartbeat, function(dt)
     if not alive then return end
+    recordFrame(dt)
     tickDt = math.clamp(dt, 1/240, 0.08)
     local now = clock()
     local watchOK, watchError = pcall(turnWatcher, now)
