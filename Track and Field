@@ -28,16 +28,22 @@ local function loadOptions()
         turnAlerts = true,
     }
 
-    pcall(function()
-        if isfile(configPath) then
-            local data = HttpService:JSONDecode(readfile(configPath))
-            for key, default in pairs(options) do
-                if type(data[key]) == type(default) then
-                    options[key] = data[key]
-                end
+    local ok, err = pcall(function()
+        if not isfile(configPath) then return end
+        local data = HttpService:JSONDecode(readfile(configPath))
+        if type(data) ~= "table" then
+            error("Expected a configuration table")
+        end
+        for key, default in pairs(options) do
+            if type(data[key]) == type(default) then
+                options[key] = data[key]
             end
         end
     end)
+
+    if not ok then
+        warn("Track & Field configuration load: " .. tostring(err))
+    end
 
     if options.holdRun then
         options.run = false
@@ -49,9 +55,12 @@ end
 local options = loadOptions()
 
 local function saveOptions()
-    pcall(function()
+    local ok, err = pcall(function()
         writefile(configPath, HttpService:JSONEncode(options))
     end)
+    if not ok then
+        warn("Track & Field configuration save: " .. tostring(err))
+    end
 end
 local function module(name)
     local item = RS:FindFirstChild(name)
@@ -674,12 +683,22 @@ function api.showMenu()
         window:SetVisible(true)
         return
     end
-    destroyMenu()
-    library = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")))()
-    library.NotificationsEnabled = false
-    window = library:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
-    window.ToggleKey = "Right Shift"
-    populateMenu(window)
+    local ok, err = pcall(function()
+        destroyMenu()
+        library = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")))()
+        library.NotificationsEnabled = false
+        window = library:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
+        window.ToggleKey = "Right Shift"
+        populateMenu(window)
+    end)
+    if not ok then
+        local cleanupOK, cleanupError = pcall(destroyMenu)
+        warn("Track & Field menu: " .. tostring(err))
+        if not cleanupOK then
+            warn("Track & Field menu cleanup: " .. tostring(cleanupError))
+        end
+        error(err, 0)
+    end
 end
 api.metrics, api.options = metrics, options
 api.test = {simulate = simulate, chooseSpeed = chooseSpeed, turnCandidate = turnCandidate, fieldQueueCandidate = fieldQueueCandidate}
