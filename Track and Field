@@ -101,6 +101,7 @@ local effects = {}
 
 local window
 local library
+local menuOpening = false
 local heldMouse, heldSpace, mousePoint, releaseAt = false, false, nil, 0
 local manualHeld, heldRunTrigger, triggerReleaseAt = false, false, 0
 local manualBlockedByUI = false
@@ -615,11 +616,12 @@ local function disconnectAll()
 end
 
 local function destroyMenu()
-    if library then
-        library:Destroy()
-    end
+    local previousLibrary = library
     library = nil
     window = nil
+    if previousLibrary then
+        previousLibrary:Destroy()
+    end
 end
 
 local api = {}
@@ -677,26 +679,52 @@ local function populateMenu(menuWindow)
 end
 
 function api.showMenu()
-    if not alive then return end
+    if not alive or menuOpening then return end
     if window and window.Gui and window.Gui.Parent then
         window.Gui.Enabled = true
         window:SetVisible(true)
         return
     end
+
+    menuOpening = true
+    local pendingLibrary
+    local pendingWindow
+
     local ok, err = pcall(function()
         destroyMenu()
-        library = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")))()
-        library.NotificationsEnabled = false
-        window = library:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
-        window.ToggleKey = "Right Shift"
-        populateMenu(window)
+        if not alive then return end
+
+        local source = game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")
+        if not alive then return end
+
+        pendingLibrary = assert(loadstring(source))()
+        if not alive then return end
+
+        pendingLibrary.NotificationsEnabled = false
+        pendingWindow = pendingLibrary:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
+        if not alive then return end
+
+        pendingWindow.ToggleKey = "Right Shift"
+        populateMenu(pendingWindow)
+        if not alive then return end
+
+        library, window = pendingLibrary, pendingWindow
+        pendingLibrary = nil
     end)
-    if not ok then
-        local cleanupOK, cleanupError = pcall(destroyMenu)
-        warn("Track & Field menu: " .. tostring(err))
+
+    if pendingLibrary then
+        local cleanupOK, cleanupError = pcall(function()
+            pendingLibrary:Destroy()
+        end)
         if not cleanupOK then
             warn("Track & Field menu cleanup: " .. tostring(cleanupError))
         end
+    end
+
+    menuOpening = false
+
+    if not ok and alive then
+        warn("Track & Field menu: " .. tostring(err))
         error(err, 0)
     end
 end
