@@ -787,5 +787,3 @@ if options.effects then setEffectReduction(true) end
 if reloadState and reloadState.onCleanup then reloadState.onCleanup(api.destroy) end
 api.showMenu()
 return api
-
-
