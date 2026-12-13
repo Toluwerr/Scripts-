@@ -26,7 +26,7 @@ pcall(function()
     end
 end)
 if options.holdRun then options.run = false end
-local function save()
+local function saveOptions()
     pcall(function() writefile(configPath, HttpService:JSONEncode(options)) end)
 end
 local function module(name)
@@ -87,11 +87,11 @@ local function connect(signal, fn)
     table.insert(connections, c)
     return c
 end
-local function findGui(name)
+local function findPlayerGui(name)
     local pg = player:FindFirstChildOfClass("PlayerGui")
     return pg and pg:FindFirstChild(name)
 end
-local function visible(item)
+local function isGuiVisible(item)
     if not item or not item.Parent then return false end
     local node = item
     while node and node ~= game do
@@ -134,11 +134,11 @@ local function mouseSafe(point)
     local pg = player:FindFirstChildOfClass("PlayerGui")
     if not pg then return false end
     for _, object in ipairs(pg:GetGuiObjectsAtPosition(point.X, point.Y)) do
-        if visible(object) and (object:IsA("GuiButton") or object:IsA("TextBox") or object:IsA("ScrollingFrame")) then return false end
+        if isGuiVisible(object) and (object:IsA("GuiButton") or object:IsA("TextBox") or object:IsA("ScrollingFrame")) then return false end
     end
     if window and window.Gui and window.Gui.Parent then
         for _, item in ipairs(window.Gui:GetChildren()) do
-            if item:IsA("GuiObject") and visible(item) then
+            if item:IsA("GuiObject") and isGuiVisible(item) then
                 local p, s = item.AbsolutePosition, item.AbsoluteSize
                 local inset = window.Gui.IgnoreGuiInset and Vector2.zero or GuiService:GetGuiInset()
                 p += inset
@@ -240,7 +240,7 @@ local function chooseSpeed(distance, energy, speed, longRace)
     return math.floor(best * 2) * 0.5
 end
 local function stamina()
-    local hud = findGui("AthleteHUD")
+    local hud = findPlayerGui("AthleteHUD")
     local bar = hud and hud:FindFirstChild("Stamina", true)
     local fill = bar and bar:FindFirstChild("Frame")
     if fill and fill:IsA("Frame") then return math.clamp(fill.Size.X.Scale, 0, 1) end
@@ -392,10 +392,10 @@ local function meterPosition(bar, needle)
     return (needle.AbsolutePosition.X + needle.AbsoluteSize.X * 0.5 - bar.AbsolutePosition.X) / bar.AbsoluteSize.X
 end
 local function aim(now, guiName)
-    local gui = findGui(guiName)
-    if not visible(gui) then return false end
+    local gui = findPlayerGui(guiName)
+    if not isGuiVisible(gui) then return false end
     local bar = gui:FindFirstChild("AimBar", true)
-    if not bar or not visible(bar) then return true end
+    if not bar or not isGuiVisible(bar) then return true end
     local needle = bar:FindFirstChild("Needle")
     if not needle then
         for _, item in ipairs(bar:GetChildren()) do
@@ -426,15 +426,15 @@ local function startAssist(now, char)
         startReadyAt = nil
         return false
     end
-    local gui = findGui("StartCheck")
+    local gui = findPlayerGui("StartCheck")
     local bar = gui and gui:FindFirstChild("SkillBar", true)
     local needle = bar and bar:FindFirstChild("Needle")
     local result = bar and bar:FindFirstChild("Result")
     if startDone then
-        if result and visible(bar) then metrics.startResult = result.Text end
+        if result and isGuiVisible(bar) then metrics.startResult = result.Text end
         return false
     end
-    if not bar or not needle or not visible(bar) then
+    if not bar or not needle or not isGuiVisible(bar) then
         if startHolding then space(false); startHolding = false end
         startReadyAt = nil
         return true
@@ -474,9 +474,9 @@ local function startAssist(now, char)
     return true
 end
 local function fieldAimVisible(name)
-    local gui = findGui(name)
+    local gui = findPlayerGui(name)
     local bar = gui and gui:FindFirstChild("AimBar", true)
-    return bar and visible(bar) or false
+    return bar and isGuiVisible(bar) or false
 end
 local function fieldStep(now, char, root, entry, attempt, runAt)
     local code = entry[1]
@@ -553,16 +553,16 @@ local function raceStep(now, char, root)
     if runningRequested() and remaining > 0 and speed < target - boost * 0.25 then runTap(now) end
 end
 
-local function reduceOne(item)
+local function disableVisualEffect(item)
     if item:IsA("ParticleEmitter") or item:IsA("Trail") or item:IsA("PostEffect") then
         if effects[item] == nil then effects[item] = item.Enabled end
         item.Enabled = false
     end
 end
-local function setEffects(on)
+local function setEffectReduction(on)
     if on then
-        for _, item in ipairs(workspace:GetDescendants()) do reduceOne(item) end
-        for _, item in ipairs(game:GetService("Lighting"):GetChildren()) do reduceOne(item) end
+        for _, item in ipairs(workspace:GetDescendants()) do disableVisualEffect(item) end
+        for _, item in ipairs(game:GetService("Lighting"):GetChildren()) do disableVisualEffect(item) end
     else
         for item, value in pairs(effects) do if item.Parent then item.Enabled = value end end
         table.clear(effects)
@@ -574,7 +574,7 @@ function api.destroy()
     alive = false
     releaseAll()
     for _, c in ipairs(connections) do c:Disconnect() end
-    setEffects(false)
+    setEffectReduction(false)
     if library then library:Destroy() end
     if env.TrackFieldV1 == api then env.TrackFieldV1 = nil end
 end
@@ -599,37 +599,37 @@ function api.showMenu()
     local throws = field:Section("Throws")
     local settings = window:Tab("Settings", "settings")
     settings:SetColumns(2)
-    local graphics = settings:Section("Visuals")
-    local controls = settings:Section("Controls")
-    local runningControls = {}
-    local function toggle(section, text, key)
+    local visualsSection = settings:Section("Visuals")
+    local controlsSection = settings:Section("Controls")
+    local optionControls = {}
+    local function addOptionToggle(section, text, key)
         local control = section:Toggle({Text = text, Value = options[key], Tooltip = key == "holdRun" and "Hold M1 to accelerate. Release to stop." or nil, Callback = function(value)
             options[key] = value
             if value and (key == "run" or key == "holdRun") then
                 local other = key == "run" and "holdRun" or "run"
                 options[other] = false
-                if runningControls[other] then runningControls[other].Set(false) end
+                if optionControls[other] then optionControls[other].Set(false) end
             end
             releaseAll()
             nextPlan = 0
-            if key == "effects" then setEffects(value) end
-            save()
+            if key == "effects" then setEffectReduction(value) end
+            saveOptions()
         end})
-        runningControls[key] = control
+        optionControls[key] = control
     end
-    toggle(running, "Auto run", "run")
-    toggle(running, "Hold to run", "holdRun")
-    toggle(running, "Stamina pacing", "pacing")
-    toggle(timing, "Start boost", "start")
-    toggle(timing, "Hurdles", "hurdles")
-    toggle(jumps, "Long jump", "longJump")
-    toggle(jumps, "High jump", "highJump")
-    toggle(jumps, "Pole vault", "vault")
-    toggle(throws, "Javelin", "javelin")
-    toggle(graphics, "Reduce effects", "effects")
-    toggle(controls, "Turn alerts", "turnAlerts")
-    controls:Button({Text = "Pause / resume (P)", Callback = function() paused = not paused; releaseAll() end})
-    controls:Button({Text = "Unload", Callback = api.destroy})
+    addOptionToggle(running, "Auto run", "run")
+    addOptionToggle(running, "Hold to run", "holdRun")
+    addOptionToggle(running, "Stamina pacing", "pacing")
+    addOptionToggle(timing, "Start boost", "start")
+    addOptionToggle(timing, "Hurdles", "hurdles")
+    addOptionToggle(jumps, "Long jump", "longJump")
+    addOptionToggle(jumps, "High jump", "highJump")
+    addOptionToggle(jumps, "Pole vault", "vault")
+    addOptionToggle(throws, "Javelin", "javelin")
+    addOptionToggle(visualsSection, "Reduce effects", "effects")
+    addOptionToggle(controlsSection, "Turn alerts", "turnAlerts")
+    controlsSection:Button({Text = "Pause / resume (P)", Callback = function() paused = not paused; releaseAll() end})
+    controlsSection:Button({Text = "Unload", Callback = api.destroy})
 end
 api.metrics, api.options = metrics, options
 api.test = {simulate = simulate, chooseSpeed = chooseSpeed, turnCandidate = turnCandidate, fieldQueueCandidate = fieldQueueCandidate}
@@ -670,8 +670,8 @@ connect(UIS.InputEnded, function(input)
         end
     end
 end)
-connect(workspace.DescendantAdded, function(item) if options.effects then reduceOne(item) end end)
-connect(game:GetService("Lighting").ChildAdded, function(item) if options.effects then reduceOne(item) end end)
+connect(workspace.DescendantAdded, function(item) if options.effects then disableVisualEffect(item) end end)
+connect(game:GetService("Lighting").ChildAdded, function(item) if options.effects then disableVisualEffect(item) end end)
 local lastError = 0
 connect(RunService.Heartbeat, function(dt)
     if not alive then return end
@@ -714,7 +714,7 @@ connect(RunService.Heartbeat, function(dt)
         if now - lastError > 10 then lastError = now; warn("Track & Field: " .. tostring(err)) end
     end
 end)
-if options.effects then setEffects(true) end
+if options.effects then setEffectReduction(true) end
 if reloadState and reloadState.onCleanup then reloadState.onCleanup(api.destroy) end
 api.showMenu()
 return api
