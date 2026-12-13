@@ -11,23 +11,47 @@ local env = getgenv()
 if env.TrackFieldV1 then env.TrackFieldV1.destroy() end
 if game.PlaceId ~= 110449313866466 then return end
 
-local options = {
-    run = true, holdRun = false, pacing = true, start = true, hurdles = true,
-    longJump = true, javelin = true, highJump = true, vault = true,
-    effects = false, turnAlerts = true,
-}
 local configPath = "track-field-v1.json"
-pcall(function()
-    if isfile(configPath) then
-        local data = HttpService:JSONDecode(readfile(configPath))
-        for k, v in pairs(options) do
-            if type(data[k]) == type(v) then options[k] = data[k] end
+
+local function loadOptions()
+    local options = {
+        run = true,
+        holdRun = false,
+        pacing = true,
+        start = true,
+        hurdles = true,
+        longJump = true,
+        javelin = true,
+        highJump = true,
+        vault = true,
+        effects = false,
+        turnAlerts = true,
+    }
+
+    pcall(function()
+        if isfile(configPath) then
+            local data = HttpService:JSONDecode(readfile(configPath))
+            for key, default in pairs(options) do
+                if type(data[key]) == type(default) then
+                    options[key] = data[key]
+                end
+            end
         end
+    end)
+
+    if options.holdRun then
+        options.run = false
     end
-end)
-if options.holdRun then options.run = false end
+
+    return options
+end
+
+local options = loadOptions()
+
 local function saveOptions()
-    pcall(function() writefile(configPath, HttpService:JSONEncode(options)) end)
+    pcall(function()
+        writefile(configPath, HttpService:JSONEncode(options))
+    end)
 end
 local function module(name)
     local item = RS:FindFirstChild(name)
@@ -59,9 +83,15 @@ local boost = number("ClickBoost", 3)
 local drag = number("SpeedDrag", 0.52)
 local clickCost = number("StaminaClickCost", 0.0075)
 local regen = number("StaminaRunRegen", 0.01)
-local alive, focused, paused = true, true, false
-local connections, effects = {}, {}
-local window, library
+local alive = true
+local focused = true
+local paused = false
+
+local connections = {}
+local effects = {}
+
+local window
+local library
 local heldMouse, heldSpace, mousePoint, releaseAt = false, false, nil, 0
 local manualHeld, heldRunTrigger, triggerReleaseAt = false, false, 0
 local manualBlockedByUI = false
