@@ -55,15 +55,32 @@ local function validateLaneDown(fn)
         or type(rawget(config, "DefaultLaneKeys")) ~= "table"
         or (values[4] ~= nil and type(values[4]) ~= "number")
         or (values[7] ~= nil and type(values[7]) ~= "number")
-        or type(values[10]) ~= "table"
-        or type(values[2]) ~= "table"
-        or type(values[11]) ~= "number"
-        or type(values[12]) ~= "function" then
+        or type(values[2]) ~= "table" then
         return
     end
-    return {laneDown = fn, Config = config, held = values[2]}
+    for _, layout in ipairs({
+        {notes = 11, good = 12, hit = 13, stats = 10},
+        {notes = 10, good = 11, hit = 12, stats = 13}
+    }) do
+        local stats = values[layout.stats]
+        if type(values[layout.notes]) == "table"
+            and type(values[layout.good]) == "number"
+            and type(values[layout.hit]) == "function"
+            and type(stats) == "table"
+            and type(rawget(stats, "Perfect")) == "number"
+            and type(rawget(stats, "Good")) == "number"
+            and type(rawget(stats, "Miss")) == "number" then
+            return {
+                laneDown = fn,
+                Config = config,
+                held = values[2],
+                notesIndex = layout.notes,
+                goodIndex = layout.good
+            }
+        end
+    end
+    return nil
 end
-
 local function resolveEngine()
     for _, connection in ipairs(getconnections(player:GetAttributeChangedSignal("OrchestraPadKeys"))) do
         local outer = upvalues(connection.Function)
@@ -197,7 +214,7 @@ local function update(dt)
     if not state.enabled or not engine then return end
     local values = upvalues(engine.laneDown)
     if not values then return end
-    local clockOffset, songStart, notes = values[4], values[7], values[10]
+    local clockOffset, songStart, notes = values[4], values[7], values[engine.notesIndex]
     if type(clockOffset) ~= "number" or type(songStart) ~= "number" or type(notes) ~= "table" then
         updateStatus("Waiting for song")
         return
@@ -218,7 +235,7 @@ local function update(dt)
         + finite(player:GetAttribute("OrchestraAudioOffset"), 0) / 1000
     local now = os.clock() + clockOffset
     local position = math.max(now, finite(values[6], now)) - songStart - audioOffset
-    local good = finite(values[11], finite(config.GoodWindow, 0.12))
+    local good = finite(values[engine.goodIndex], finite(config.GoodWindow, 0.12))
     local horizon = good + finite(config.LateGrace, 0.05) - 0.02
     local perfect = math.max(0, finite(config.PerfectWindow, 0))
     local frameTime = math.max(0, finite(dt, 1 / 60))
