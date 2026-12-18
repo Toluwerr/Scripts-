@@ -772,7 +772,7 @@ function api.showMenu()
         if not alive then return end
 
         pendingLibrary.NotificationsEnabled = false
-        pendingWindow = pendingLibrary:CreateWindow({Title = "Track & Field", Size = Vector2.new(540, 360)})
+        pendingWindow = pendingLibrary:CreateWindow({Title = "Track & Field", AutoScale = true})
         if not alive then return end
 
         pendingWindow.ToggleKey = "Right Shift"
