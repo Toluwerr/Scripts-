@@ -888,7 +888,8 @@ end
 
 local Window = Reborn:CreateWindow({
     Title = "Auto Player - " .. VERSION,
-    AutoScale = true,
+    AutoScale = false,
+    Size = Vector2.new(620, 480),
     SharpRendering = true,
 })
 
