@@ -5732,7 +5732,8 @@ bindMovementCharacter(LocalPlayer.Character)
 
 Window = Reborn:CreateWindow({
         Title = "PlayerTools - " .. VERSION,
-        AutoScale = true
+        AutoScale = false,
+        Size = Vector2.new(760, 560)
 })
 
 local ESPTab = Window:Tab("ESP", "eye")
