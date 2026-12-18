@@ -5950,7 +5950,7 @@ S.replayAccess = ReplayAccess
 
 
 Reborn.NotificationsEnabled = cfg.notifications
-local okWindow, window = pcall(Reborn.CreateWindow, Reborn, {Title = "Ragdoll Soccer - " .. S.version, AutoScale = true, Parent = player:WaitForChild("PlayerGui")})
+local okWindow, window = pcall(Reborn.CreateWindow, Reborn, {Title = "Ragdoll Soccer - " .. S.version, AutoScale = false, Size = Vector2.new(780, 570), Parent = player:WaitForChild("PlayerGui")})
 if not okWindow then life.cleanup(); error(window) end
 window.ToggleKey = "Right Shift"
 S.window = window
