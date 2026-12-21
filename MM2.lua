@@ -234,9 +234,23 @@ local function getPlayerData(player)
 	return nil
 end
 
+local RoleAliases = {
+    innocent = "Innocent", sheriff = "Sheriff", hero = "Hero", murderer = "Murderer",
+    zombie = "Zombie", survivor = "Survivor", freezer = "Freezer", runner = "Runner",
+    red = "Red", redteam = "Red", teamred = "Red", blue = "Blue", blueteam = "Blue", teamblue = "Blue",
+    team1 = "Team1", team2 = "Team2", juggernaut = "Juggernaut", gladiator = "Gladiator",
+    vampire = "Vampire", hunter = "Hunter", assassin = "Assassin",
+}
+local function canonicalRole(value)
+    if type(value) ~= "string" then return nil end
+    local trimmed = value:match("^%s*(.-)%s*$")
+    if trimmed == "" then return nil end
+    return RoleAliases[trimmed:lower():gsub("[%s_%-]","")] or trimmed
+end
+
 local function getRole(player)
 	local data = getPlayerData(player)
-	local role = data and data.Role or player:GetAttribute("Role")
+	local role = canonicalRole(data and data.Role) or canonicalRole(player:GetAttribute("Role"))
 	if type(role) == "string" and role ~= "" then
 		return role
 	end
@@ -251,88 +265,164 @@ local function isAlive(player)
     return (not data or data.Dead ~= true) and humanoid ~= nil and humanoid.Health > 0
 end
 
+local ModeAliases = {
+    classic = "Classic", classicmode = "Classic", standard = "Classic", disguises = "Classic",
+    assassin = "Assassin", assassinmode = "Assassin", infection = "Infection",
+    freezetag = "FreezeTag", versus = "Versus", versusmode = "Versus", teams = "Teams",
+    teamdeathmatch = "Teams", duel = "DuelMode", duels = "DuelMode", duelmode = "DuelMode",
+    knifevsgun = "KnifeVsGun", gunvsgun = "GunVsGun", knifevsknife = "KnifeVsKnife",
+    bothvsboth = "BothVsBoth", juggernaut = "Juggernaut", vampirehunt = "VampireHunt",
+    lobby = "Lobby", lobbymode = "Lobby",
+}
+local TeamModes = {Versus = true, Teams = true, DuelMode = true, KnifeVsGun = true,
+    GunVsGun = true, KnifeVsKnife = true, BothVsBoth = true, Infection = true,
+    FreezeTag = true, Juggernaut = true, VampireHunt = true}
+local RoleModes = {Red = "Versus", Blue = "Versus", Team1 = "DuelMode", Team2 = "DuelMode",
+    Zombie = "Infection", Survivor = "Infection", Freezer = "FreezeTag", Runner = "FreezeTag",
+    Juggernaut = "Juggernaut", Gladiator = "Juggernaut", Vampire = "VampireHunt", Hunter = "VampireHunt"}
+local FactionRoles = {Red = "Team1", Blue = "Team2", Team1 = "Team1", Team2 = "Team2",
+    Zombie = "Zombie", Survivor = "Survivor", Freezer = "Freezer", Runner = "Runner",
+    Juggernaut = "Juggernaut", Gladiator = "Gladiator", Vampire = "Vampire", Hunter = "Hunter"}
+
+local function modeKey(value)
+    if type(value) ~= "string" or value == "" then return nil end
+    return ModeAliases[value:lower():gsub("[%s_%-]", "")] or value
+end
+
 local function getMode()
     if game.PlaceId == 636649648 or game.PlaceId == 594100598 then return "Assassin" end
-    return Workspace:GetAttribute("GameMode") or State.Mode or "Classic"
+    local configured = modeKey(Workspace:GetAttribute("GameMode"))
+    if State.RoundEnded then return configured or "Classic" end
+    local eventMode = modeKey(State.Mode)
+    if eventMode and eventMode ~= "Classic" then return eventMode end
+    if configured == "Assassin" then return configured end
+    local inferred = RoleModes[getRole(LocalPlayer)]
+    if inferred then return inferred end
+    if configured and configured ~= "Classic" then return configured end
+    if State.TeamMode then
+        if State.TeamSource == "Duel" then return "DuelMode" end
+        return configured and TeamModes[configured] and configured or "Teams"
+    end
+    return eventMode or configured or "Classic"
 end
 
 local function teamKey(value)
     if typeof(value) == "Instance" and value:IsA("Team") then value = value.Name end
     if type(value) ~= "string" and type(value) ~= "number" then return nil end
     local key = tostring(value):lower():gsub("[%s_%-]", "")
-    if key == "" or key == "lobby" or key == "spectator" or key == "spectators" or key == "playing" then return nil end
-    if key == "red" or key == "team1" or key == "1" then return "Team1" end
-    if key == "blue" or key == "team2" or key == "2" then return "Team2" end
+    if key == "" or key == "0" or key == "none" or key == "neutral" or key == "lobby"
+        or key == "waiting" or key == "spectator" or key == "spectators" or key == "playing" then return nil end
+    if key == "red" or key == "redteam" or key == "teamred" or key == "team1" or key == "1" then return "Team1" end
+    if key == "blue" or key == "blueteam" or key == "teamblue" or key == "team2" or key == "2" then return "Team2" end
     return key
 end
 
 local function getTeam(player)
+    if State.RoundEnded then return nil end
+    local data = getPlayerData(player)
+    local explicit = data and (teamKey(data.Team) or teamKey(data.TeamName))
+    if explicit then return explicit end
+    local attribute = teamKey(player:GetAttribute("Team")) or teamKey(player:GetAttribute("TeamName"))
+    if attribute then return attribute end
+    local faction = FactionRoles[getRole(player)]
+    if faction then return faction end
     local roster = State.Teams and State.Teams[player.Name]
     if roster then return roster end
-    local data = getPlayerData(player)
-    local explicit = data and teamKey(data.Team or data.TeamName)
-    if explicit then return explicit end
-    local attribute = teamKey(player:GetAttribute("Team") or player:GetAttribute("TeamName"))
-    if attribute then return attribute end
-    local role = getRole(player)
-    if role == "Red" or role == "Blue" or role == "Team1" or role == "Team2" then return teamKey(role) end
     if not player.Neutral and player.Team then return teamKey(player.Team) end
     return nil
 end
 
 local function isTeamMode()
-    if State.TeamMode then return true end
-    local mode = tostring(getMode()):lower()
-    if mode:find("team", 1, true) or mode:find("duel", 1, true) then return true end
-    return getTeam(LocalPlayer) ~= nil
+    if State.RoundEnded then return false end
+    return State.TeamMode == true or TeamModes[getMode()] == true or getTeam(LocalPlayer) ~= nil
 end
 
 local function teamRelation(player)
+    if not isTeamMode() then return nil end
+    if player == LocalPlayer then return true end
     local mine, theirs = getTeam(LocalPlayer), getTeam(player)
     if mine and theirs then return mine == theirs end
-    if State.TeamRosterKnown then
-        if State.TeamMates[player.Name] then return true end
-        if isTeamMode() then return false end
+    if State.TeamMates and State.TeamMates[player.Name] then return true end
+    if State.TeamRosterKnown and isAlive(player) then return false end
+    return nil
+end
+
+local function clearTeams(ended)
+    State.Teams, State.TeamMates = {}, {}
+    State.TeamRosterKnown, State.TeamMode = false, false
+    State.TeamSource, State.Mode = nil, nil
+    State.TargetName, State.TargetId = nil, nil
+    State.RoundEnded = ended == true
+end
+
+local function rosterPlayer(key, value)
+    if typeof(value) == "Instance" and value:IsA("Player") then return value end
+    local function resolve(identifier)
+        if type(identifier) ~= "string" and type(identifier) ~= "number" then return nil end
+        local named = Players:FindFirstChild(tostring(identifier))
+        if named then return named end
+        local id = tonumber(identifier)
+        if id then
+            for _, player in ipairs(Players:GetPlayers()) do if player.UserId == id then return player end end
+        end
+        return nil
     end
+    if type(value) == "table" then
+        local direct = resolve(value.UserId) or resolve(value.Name) or resolve(value.PlayerName)
+        if direct then return direct end
+    elseif type(value) == "string" or type(value) == "number" then
+        local direct = resolve(value)
+        if direct then return direct end
+    end
+    if value == true or type(value) == "table" then return resolve(key) end
     return nil
 end
 
 local function setTeamRoster(roster)
     if type(roster) ~= "table" then return end
-    local teams = {}
-    for _, name in ipairs({"Team1", "Team2"}) do
-        local members = roster[name]
-        if type(members) == "table" then
+    local teams, recognized = {}, false
+    local groups = type(roster.Teams) == "table" and roster.Teams or roster
+    for name, members in pairs(groups) do
+        local side = teamKey(name)
+        if (side == "Team1" or side == "Team2") and type(members) == "table" then
+            recognized = true
             for key, value in pairs(members) do
-                local playerName = type(key) == "string" and key or type(value) == "string" and value
-                if playerName and Players:FindFirstChild(playerName) then teams[playerName] = name end
+                local player = rosterPlayer(key,value)
+                if player then teams[player.Name] = side end
             end
         end
     end
-    if next(teams) then
-        State.Teams, State.TeamMode = teams, true
-        State.TeamRosterKnown, State.TeamMates = false, {}
-    end
+    if not recognized then return end
+    State.Teams = teams
+    State.TeamMode, State.TeamSource = next(teams) ~= nil, next(teams) and "Duel" or nil
+    State.TeamRosterKnown, State.TeamMates = false, {}
+    if next(teams) then State.RoundEnded = false end
 end
 
-local function setTeamMates(list)
+local function setTeamMates(list, complete)
     if type(list) ~= "table" then return end
-    local names = {}
+    local names, hasAlly = {}, false
+    local wasTeamMode = isTeamMode()
     for key, value in pairs(list) do
-        if type(value) == "string" then names[value] = true
-        elseif typeof(value) == "Instance" and value:IsA("Player") then names[value.Name] = true
-        elseif type(key) == "string" and value == true then names[key] = true end
+        local player = rosterPlayer(key,value)
+        if player then names[player.Name] = true; if player ~= LocalPlayer then hasAlly = true end end
     end
-    State.TeamMates, State.TeamRosterKnown = names, true
+    names[LocalPlayer.Name] = true
+    State.TeamMates = names
+    State.TeamRosterKnown = complete ~= false
+    State.TeamMode = State.TeamMode or hasAlly or wasTeamMode
+    if State.TeamMode then State.RoundEnded = false end
+    if complete ~= false then State.TeamSource = State.TeamSource or "Teammates" end
 end
 
 local function recoverTeams()
+    if State.RoundEnded then return end
     local cross = PlayerGui:FindFirstChild("CrossPlatform")
     local duels = cross and cross:FindFirstChild("Duels")
     local round = duels and duels:FindFirstChild("DuelRound")
     local container = round and round:FindFirstChild("Container")
     local display = container and container:FindFirstChild("DuelDisplay")
-    if round and round.Visible and display then
+    if round and round.Visible and display and display.Visible then
         local roster = {}
         for _, name in ipairs({"Team1", "Team2"}) do
             roster[name] = {}
@@ -344,13 +434,14 @@ local function recoverTeams()
             end
         end
         setTeamRoster(roster)
-    elseif isTeamMode() and not State.TeamRosterKnown then
+    elseif not State.TeamRosterKnown and not (State.Teams and State.Teams[LocalPlayer.Name]) then
         local names = {}
         for _, player in ipairs(Players:GetPlayers()) do
             local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-            if root and root:FindFirstChild("TeamMate") then names[#names + 1] = player.Name end
+            local marker = root and root:FindFirstChild("TeamMate")
+            if isAlive(player) and marker and marker:IsA("BillboardGui") and marker.Enabled then names[#names + 1] = player.Name end
         end
-        if #names > 0 then setTeamMates(names) end
+        if #names > 0 then setTeamMates(names,false) end
     end
 end
 
@@ -359,25 +450,26 @@ local enemyColor = Color3.fromRGB(255, 85, 80)
 local function playerColor(player, role)
     if isTeamMode() then
         local relation = teamRelation(player)
-        if relation == true then return allyColor, "Ally" end
-        if relation == false then return enemyColor, "Enemy" end
-        return Color3.fromRGB(180, 180, 190), "Unknown team"
+        local side = getTeam(player)
+        local color = side == "Team1" and RoleColors.Red or side == "Team2" and RoleColors.Blue
+        if not color and FactionRoles[role] then color = RoleColors[role] end
+        if relation == true then return color or allyColor, "Ally" end
+        if relation == false then return color or enemyColor, "Enemy" end
+        return color or Color3.fromRGB(180,180,190), "Unknown team"
     end
-    return RoleColors[role] or Color3.new(1, 1, 1), nil
+    return RoleColors[role] or Color3.new(1,1,1), nil
 end
 
 local showTeammates = GameplayRemotes:FindFirstChild("ShowTeammates")
-if showTeammates then connect(showTeammates.OnClientEvent, setTeamMates) end
+if showTeammates then connect(showTeammates.OnClientEvent,function(list) setTeamMates(list,true) end) end
 local customGames = ReplicatedStorage.Remotes:FindFirstChild("CustomGames")
 local duelStarted = customGames and customGames:FindFirstChild("DuelStarted")
-if duelStarted then connect(duelStarted.OnClientEvent, setTeamRoster) end
+if duelStarted then connect(duelStarted.OnClientEvent,setTeamRoster) end
 local roundEnd = GameplayRemotes:FindFirstChild("RoundEndFade")
-if roundEnd then
-    connect(roundEnd.OnClientEvent, function()
-        State.Teams, State.TeamMates = {}, {}
-        State.TeamRosterKnown, State.TeamMode = false, false
-    end)
-end
+if roundEnd then connect(roundEnd.OnClientEvent,function() clearTeams(true) end) end
+local loadingMap = GameplayRemotes:FindFirstChild("LoadingMap")
+if loadingMap then connect(loadingMap.OnClientEvent,function() clearTeams(false) end) end
+connect(Workspace:GetAttributeChangedSignal("GameMode"),function() clearTeams(false) end)
 recoverTeams()
 
 local function getDisplayRole(player)
@@ -1050,6 +1142,7 @@ local function identifierMatches(value, player)
 end
 
 local function allowedTarget(myRole, role, weapon, mode, assigned, teammate)
+    myRole, role, mode = canonicalRole(myRole), canonicalRole(role), modeKey(mode)
     if teammate then return false end
     if mode == "Assassin" then return assigned == true end
     local opponents = Opponents[myRole]
@@ -1076,7 +1169,10 @@ local function assignedTarget()
 end
 
 local function isEnemy(player, weapon)
-    if player == LocalPlayer or not isAlive(player) then return false end
+    if State.RoundEnded or player == LocalPlayer or not isAlive(player) then return false end
+    local mode = getMode()
+    if mode == "Lobby" then return false end
+    if mode == "Assassin" then return identifierMatches(assignedTarget(), player) end
     local relation = teamRelation(player)
     if relation ~= nil then return relation == false end
     if isTeamMode() then return false end
@@ -1751,13 +1847,15 @@ end)
 
 connect(GameplayRemotes.RoundStart.OnClientEvent, function()
     State.GunSeen = false
+    State.RoundEnded = false
 end)
 local roleSelect = GameplayRemotes:FindFirstChild("RoleSelect")
 if roleSelect then
     connect(roleSelect.OnClientEvent, function(_, _, _, _, mode, name, _, _, userId)
-        State.Mode = mode
-        State.TargetName = mode == "Assassin" and name or nil
-        State.TargetId = mode == "Assassin" and userId or nil
+        State.Mode = modeKey(mode)
+        State.RoundEnded = false
+        State.TargetName = State.Mode == "Assassin" and name or nil
+        State.TargetId = State.Mode == "Assassin" and userId or nil
     end)
 end
 local changeTarget = GameplayRemotes:FindFirstChild("ChangeTarget")
@@ -1768,7 +1866,7 @@ if changeTarget then
 end
 local victory = GameplayRemotes:FindFirstChild("VictoryScreen")
 if victory then
-    connect(victory.OnClientEvent, function() State.TargetName, State.TargetId = nil, nil end)
+    connect(victory.OnClientEvent, function() clearTeams(true) end)
 end
 
 
@@ -1794,7 +1892,7 @@ connect(RunService.Heartbeat, function()
     if gui then PlayerGui = gui end
     if now >= nextTeamRecover then
         nextTeamRecover = now + 1
-        if isTeamMode() and not State.TeamRosterKnown and not (State.Teams and State.Teams[LocalPlayer.Name]) then recoverTeams() end
+        recoverTeams()
     end
     movementHeartbeat()
     if now >= nextMotion then sampleMotion(now); nextMotion = now + 0.05 end
@@ -1936,14 +2034,15 @@ _G.MM2 = {
     AutoDodge = setAutoDodge,
     Config = Config,
     Refresh = refreshPlayerData,
-    Build = "2.3",
+    Build = "2.4",
     State = State,
     Actions = {
         Throw = function() return attack("Knife", true) end,
         Shoot = function() return attack("Gun", true) end,
     },
     Helpers = {AllowedTarget = allowedTarget, InterceptTime = interceptTime, ClosestPass = closestPass,
-        BlendDodge = blendDodge, DodgeClearance = dodgeClearance, TeamRelation = teamRelation},
+        BlendDodge = blendDodge, DodgeClearance = dodgeClearance, TeamRelation = teamRelation,
+        GetMode = getMode, GetTeam = getTeam, IsEnemy = isEnemy, PlayerColor = playerColor},
     Preview = function(weapon)
         local knife, gun = getTools()
         local tool = weapon == "Gun" and gun or knife
@@ -1957,7 +2056,8 @@ _G.MM2 = {
         for _ in pairs(GunESP.Entries) do guns += 1 end
         return {Players = players, Guns = guns, Errors = State.Errors, LastError = State.LastError,
             Mode = getMode(), Role = getRole(LocalPlayer), Alive = isAlive(LocalPlayer),
-            Team = getTeam(LocalPlayer), DodgeActive = dodgePlan ~= nil, Dodge = State.DodgeStats}
+            Team = getTeam(LocalPlayer), TeamMode = isTeamMode(), TeamSource = State.TeamSource,
+            RoundEnded = State.RoundEnded == true, DodgeActive = dodgePlan ~= nil, Dodge = State.DodgeStats}
     end,
 }
 
