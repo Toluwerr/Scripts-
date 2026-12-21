@@ -102,9 +102,6 @@ local Config = {
 		AimRadius = 360,
 	},
 	Misc = {
-		GunNotify = true,
-		AutoGrab = false,
-		AutoCoins = false,
 		AntiTrap = false,
         FPSMode = false,
 	},
@@ -120,8 +117,6 @@ for name, group in pairs(Config) do
 end
 local State: {[string]: any} = {
     PlayerData = {},
-    LastCoinSweep = 0,
-    GunSeen = false,
     KnifeSpeed = 96,
     Attacks = 0,
     Errors = 0,
@@ -348,6 +343,7 @@ local function teamRelation(player)
 end
 
 local function clearTeams(ended)
+    State.RoleNotified, State.PendingRoleNotification = false, nil
     State.Teams, State.TeamMates = {}, {}
     State.TeamRosterKnown, State.TeamMode = false, false
     State.TeamSource, State.Mode = nil, nil
@@ -538,10 +534,13 @@ local function parseNumber(text, min, max, fallback)
 	return math.clamp(value, min, max)
 end
 
-local function notify(title, description, kind)
-	if Running and Window then
-		Window:Notify({Title = title, Description = description, Type = kind or "info", Duration = 2})
-	end
+local function notifyAssignedRole(value)
+    if not Running or State.RoleNotified then return end
+    local role = canonicalRole(value)
+    if role ~= "Murderer" and role ~= "Innocent" and role ~= "Sheriff" then return end
+    if not Window then State.PendingRoleNotification = role; return end
+    Window:Notify({Title = "Your role", Description = role, Type = "info", Duration = 3})
+    State.RoleNotified, State.PendingRoleNotification = true, nil
 end
 
 local ESP = {}
@@ -724,7 +723,7 @@ function ESP.Update()
 		entry.Billboard.Enabled = Config.ESP.Names or Config.ESP.Distance
 
 		if Config.ESP.Names then
-			entry.NameLabel.Text = player.DisplayName .. " | " .. (relation and relation .. " · " .. role or role)
+			entry.NameLabel.Text = player.DisplayName .. " | " .. (relation and relation .. " | " .. role or role)
 			entry.NameLabel.TextColor3 = color
 		else
 			entry.NameLabel.Text = ""
@@ -1724,69 +1723,11 @@ function GunESP.Update(force)
             entry.Highlight.Adornee = handle
             entry.Box.Adornee = handle
             entry.Billboard.Adornee = handle
-            entry.Label.Text = root and string.format("Gun · %d studs", math.floor((handle.Position - root.Position).Magnitude)) or "Gun"
+            entry.Label.Text = root and string.format("Gun | %d studs", math.floor((handle.Position - root.Position).Magnitude)) or "Gun"
         end
     end
     for gun in pairs(GunESP.Entries) do if not seen[gun] then removeGunEntry(gun) end end
 end
-local function findGunDrop()
-    local root = getRoot()
-    if not root then return nil end
-    local closest, distance = nil, 25
-    for gun in pairs(GunESP.Candidates) do
-        local handle = getDroppedGunHandle(gun)
-        if handle then
-            local delta = (handle.Position - root.Position).Magnitude
-            if delta < distance then closest, distance = handle, delta end
-        end
-    end
-    return closest
-end
-
-local function autoGrabTick()
-	if not Config.Misc.AutoGrab or not isAlive(LocalPlayer) then
-		return
-	end
-	local myData = getPlayerData(LocalPlayer)
-	if myData and LawRoles[myData.Role or ""] then
-		return
-	end
-	local handle = findGunDrop()
-	local myRoot = getRoot()
-	if handle and myRoot and (handle.Position - myRoot.Position).Magnitude > 4 then
-		myRoot.CFrame = CFrame.new(handle.Position + Vector3.new(0, 2.5, 0))
-	end
-end
-
-local function autoCoinsTick()
-	if not Config.Misc.AutoCoins or not isAlive(LocalPlayer) then
-		return
-	end
-	local myRoot = getRoot()
-	if not myRoot then
-		return
-	end
-	local now = os.clock()
-	if now - State.LastCoinSweep < 0.35 then
-		return
-	end
-	local best = nil
-	local bestDistance = 14
-	for _, coin in ipairs(CollectionService:GetTagged("CoinVisual")) do
-		if coin:IsA("BasePart") and not coin:GetAttribute("Collected") and not coin:GetAttribute("Delete") then
-			local distance = (coin.Position - myRoot.Position).Magnitude
-			if distance <= bestDistance then
-				best = coin
-				bestDistance = distance
-			end
-		end
-	end
-	if best then
-		State.LastCoinSweep = now
-		myRoot.CFrame = CFrame.new(best.Position + Vector3.new(0, 2, 0))
-	end
-end
-
 local function antiTrapTick()
 	if not Config.Misc.AntiTrap then
 		return
@@ -1846,16 +1787,16 @@ local refreshThread = task.spawn(function()
 end)
 
 connect(GameplayRemotes.RoundStart.OnClientEvent, function()
-    State.GunSeen = false
     State.RoundEnded = false
 end)
 local roleSelect = GameplayRemotes:FindFirstChild("RoleSelect")
 if roleSelect then
-    connect(roleSelect.OnClientEvent, function(_, _, _, _, mode, name, _, _, userId)
+    connect(roleSelect.OnClientEvent, function(role, _, _, _, mode, name, _, _, userId)
         State.Mode = modeKey(mode)
         State.RoundEnded = false
         State.TargetName = State.Mode == "Assassin" and name or nil
         State.TargetId = State.Mode == "Assassin" and userId or nil
+        notifyAssignedRole(role)
     end)
 end
 local changeTarget = GameplayRemotes:FindFirstChild("ChangeTarget")
@@ -1870,21 +1811,6 @@ if victory then
 end
 
 
-local function gunNotifyTick()
-	if not Window or not Config.Misc.GunNotify or State.GunSeen then
-		return
-	end
-	local myData = getPlayerData(LocalPlayer)
-	if myData and LawRoles[myData.Role or ""] then
-		return
-	end
-	local _, gun = getTools()
-	if gun then
-		State.GunSeen = true
-		notify("Gun", "You are holding a gun.", "success")
-	end
-end
-
 local nextMotion, nextESP, nextTeamRecover = 0, 0, 0
 connect(RunService.Heartbeat, function()
     local now = os.clock()
@@ -1897,10 +1823,7 @@ connect(RunService.Heartbeat, function()
     movementHeartbeat()
     if now >= nextMotion then sampleMotion(now); nextMotion = now + 0.05 end
     combatTick(now)
-    autoGrabTick()
-    autoCoinsTick()
     antiTrapTick()
-    gunNotifyTick()
     if now >= nextESP then ESP.Update(); GunESP.Update(); nextESP = now + 0.1 end
 end)
 connect(RunService.RenderStepped, Tracers.Update)
@@ -1966,14 +1889,11 @@ local function buildWindow()
     slider(shooting, "Aim radius", Config.Combat, "AimRadius", 80, 800, " px")
     local defence = combat:Section("Dodge")
     toggle(defence, "Auto dodge", Config.Combat, "AutoDodge", setAutoDodge)
-    local round, utility = misc:Section("Round"), misc:Section("Utility")
-    toggle(round, "Gun notification", Config.Misc, "GunNotify")
+    local utility, scriptControls = misc:Section("Utility"), misc:Section("Script")
     toggle(utility, "FPS mode", Config.Misc, "FPSMode", setFPSMode)
-    toggle(utility, "Auto grab gun", Config.Misc, "AutoGrab")
-    toggle(utility, "Auto coins", Config.Misc, "AutoCoins")
     toggle(utility, "Anti trap", Config.Misc, "AntiTrap")
-    utility:Button({Text = "Refresh", Callback = function() task.spawn(refreshPlayerData) end})
-    utility:Button({Text = "Unload", Callback = function() if Unload then Unload() end end})
+    scriptControls:Button({Text = "Refresh", Callback = function() task.spawn(refreshPlayerData) end})
+    scriptControls:Button({Text = "Unload", Callback = function() if Unload then Unload() end end})
 end
 
 Unload = function()
@@ -2027,6 +1947,7 @@ if not ready then
 end
 
 setFPSMode(Config.Misc.FPSMode)
+if State.PendingRoleNotification then notifyAssignedRole(State.PendingRoleNotification) end
 
 _G.MM2 = {
     Unload = Unload,
@@ -2034,7 +1955,7 @@ _G.MM2 = {
     AutoDodge = setAutoDodge,
     Config = Config,
     Refresh = refreshPlayerData,
-    Build = "2.4",
+    Build = "2.5",
     State = State,
     Actions = {
         Throw = function() return attack("Knife", true) end,
