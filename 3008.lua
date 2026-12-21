@@ -163,198 +163,341 @@ return Catalog
 end)()
 local Planner = (function()
 local Planner = {}
-Planner.Types = {"House","Sky base","Fort","Watchtower","Platform"}
-Planner.Complexities = {"Simple","Standard","Complex"}
+Planner.Types={"House","Mansion","Sky base","Fort","Watchtower","Platform"}
+Planner.Complexities={"Simple","Standard","Complex"}
+Planner.Revision=3
 
 function Planner.create(catalog,kind,complexity,height)
-    local rank = table.find(Planner.Complexities,complexity) or 2
+    local rank=table.find(Planner.Complexities,complexity)or 2
     assert(table.find(Planner.Types,kind),"Unknown base type")
-    local plan = {kind=kind,complexity=complexity,slots={},materials={},width=0,depth=0,height=0,rank=rank}
-    local pallet = assert(catalog:shape("Pallet"),"Pallet template unavailable")
-    local ladder = assert(catalog:shape("Ladder"),"Ladder template unavailable")
-    local px,py,pz = pallet.size.X,pallet.size.Y,pallet.size.Z
-    local sx,sz=px-.04,pz-.04
-    local nx,nz = 3,rank==1 and 2 or 3
-    if rank==3 then nx,nz=5,4 end
-    if kind=="Platform" then nx,nz=rank+1,rank+1 end
-    if kind=="Watchtower" then nx,nz=2,2 end
-    if kind=="Sky base" then nx,nz=rank==3 and 3 or 2,rank==3 and 3 or 2 end
-    plan.width,plan.depth=(nx-1)*sx+px,(nz-1)*sz+pz
-    local function add(name,center,rotation,stage,structural)
+    local plan={kind=kind,complexity=complexity,rank=rank,revision=Planner.Revision,slots={},materials={},zones={},decks={}}
+    local pallet=assert(catalog:shape("Pallet"))
+    local ladder=assert(catalog:shape("Ladder"))
+    local px,py,pz=pallet.size.X,pallet.size.Y,pallet.size.Z
+    local sx,sz=px-.08,pz-.08
+    local step=ladder.size.Y-.08
+    local levels=math.max(1,math.ceil(((height or 24)-py)/step))
+    if kind=="Watchtower"then levels=math.max(levels,rank+1)end
+    local bottom=py+.025+levels*step-.08
+    local top=bottom+py
+    plan.floorTop,plan.foundationTop,plan.foundationLevels=top,bottom,levels
+    plan.footprintSize=Vector3.new(px,py,pz)
+    local cells={}
+    local function key(x,z)return string.format("%d:%d",x,z)end
+    local function cell(x,z)cells[key(x,z)]={x=x,z=z}end
+    local function rect(x0,x1,z0,z1)for x=x0,x1 do for z=z0,z1 do cell(x,z)end end end
+    if kind=="House"then
+        rect(-1,1,0,rank==1 and 1 or 2);cell(0,-1)
+        if rank>=2 then rect(2,rank==3 and 4 or 3,1,2);cell(-1,-1)end
+    elseif kind=="Mansion"then
+        rect(-2,2,0,2);rect(-1,1,-1,-1)
+        for _,side in ipairs({-1,1})do for x=3,rank+2 do for z=-1,2 do cell(side*x,z)end end end
+        rect(-(rank-1),rank-1,-2,-2)
+    elseif kind=="Sky base"then
+        rect(-1,1,0,2);rect(-2,-2,1,rank>=2 and 2 or 1);rect(2,2,1,rank>=2 and 2 or 1);cell(0,-1)
+        if rank==3 then rect(-1,1,3,3)end
+    elseif kind=="Fort"then
+        local r=rank==1 and 1 or 2
+        for x=-r,r do for z=0,r*2 do if not(math.abs(x)==r and(z==0 or z==r*2))then cell(x,z)end end end
+        cell(0,-1)
+        if rank==3 then cell(-3,2);cell(3,2);cell(0,5)end
+    elseif kind=="Watchtower"then
+        rect(-1,1,0,2)
+        cells[key(-1,0)],cells[key(1,0)],cells[key(-1,2)],cells[key(1,2)]=nil,nil,nil,nil
+        cell(0,-1)
+        if rank>=2 then cell(-2,1);cell(2,1)end
+        if rank==3 then cell(0,3)end
+    else
+        rect(-1,1,0,1);cell(0,-1)
+        if rank>=2 then rect(-2,-2,1,2);rect(1,2,2,2)end
+        if rank==3 then rect(-1,0,2,3);cell(2,0)end
+    end
+    local minX,maxX,minZ,maxZ=math.huge,-math.huge,math.huge,-math.huge
+    for _,c in pairs(cells)do minX=math.min(minX,c.x);maxX=math.max(maxX,c.x);minZ=math.min(minZ,c.z);maxZ=math.max(maxZ,c.z)end
+    local shift=-minZ*sz+pz/2-.16
+    plan.width,plan.depth=(maxX-minX)*sx+px,(maxZ-minZ)*sz+pz
+    plan.arrival=Vector3.new(0,top+3,shift+minZ*sz+2)
+    plan.storage=Vector3.new(-sx*.65,top+.06,shift+(maxZ-.25)*sz)
+    local function at(x,y,z)return Vector3.new(x,y,z+shift)end
+    local function add(name,pos,rotation,stage,structural,zone)
         local shape=assert(catalog:shape(name),"Missing template: "..name)
-        local id=#plan.slots+1
-        local box=CFrame.new(center)*(rotation or CFrame.identity)
-        local slot={id=id,name=name,box=box,pivot=box*shape.offset:Inverse(),size=shape.size,stage=stage or "Build",structural=structural==true}
-        table.insert(plan.slots,slot)
-        plan.materials[name]=(plan.materials[name] or 0)+1
-        local extent=math.abs(box.RightVector.Y)*shape.size.X/2+math.abs(box.UpVector.Y)*shape.size.Y/2+math.abs(box.LookVector.Y)*shape.size.Z/2
-        plan.height=math.max(plan.height,center.Y+extent)
+        local box=CFrame.new(pos)*(rotation or CFrame.identity)
+        local slot={id=#plan.slots+1,name=name,box=box,pivot=box*shape.offset:Inverse(),size=shape.size,stage=stage,structural=structural==true,zone=zone}
+        plan.slots[#plan.slots+1]=slot;plan.materials[name]=(plan.materials[name]or 0)+1
         return slot
     end
-    local function flatFloor(bottom,stage)
-        for row=1,nz do
-            for column=1,nx do
-                add("Pallet",Vector3.new((column-(nx+1)/2)*sx,bottom+py/2,(row-(nz+1)/2)*sz),nil,stage,true)
-            end
-        end
+    local function item(name,x,z,y,yaw,zone)
+        local s=assert(catalog:shape(name),"Missing template: "..name)
+        return add(name,at(x,y+s.size.Y/2-.025,z),CFrame.Angles(0,yaw or 0,0),zone or "Interior",false,zone)
     end
-    local elevation=.025
-    local elevated=kind=="Sky base" or kind=="Watchtower"
-    if elevated then
-        local wanted=height or (rank==1 and 20 or rank==2 and 32 or 52)
-        if kind=="Watchtower" then wanted=rank==1 and 12 or rank==2 and 24 or 36 end
-        local step=ladder.size.Y-.08
-        local levels=math.max(1,math.ceil((wanted-py)/step))
-        local corners={}
-        for _,x in ipairs({-1,1}) do
-            for _,z in ipairs({-1,1}) do table.insert(corners,Vector3.new(x*(nx-1)*sx/2,0,z*(nz-1)*sz/2)) end
-        end
-        for _,point in ipairs(corners) do add("Pallet",point+Vector3.new(0,py/2+.025,0),nil,"Footings",true) end
-        for level=1,levels do
-            local bottom=py-.075+(level-1)*step
-            for index,point in ipairs(corners) do
-                add("Ladder",point+Vector3.new(0,bottom+ladder.size.Y/2,0),CFrame.Angles(0,index%2==0 and math.pi/2 or 0,0),"Scaffold",true)
-            end
-        end
-        elevation=py-.075+levels*step-.04
-        plan.scaffoldLevels=levels
-        local access=Vector3.new(0,0,-plan.depth/2-1.8)
-        add("Pallet",access+Vector3.new(0,py/2+.025,0),nil,"Access footing",true)
-        local accessLevels=math.ceil((elevation+py+2-py)/step)
-        for level=1,accessLevels do
-            add("Ladder",access+Vector3.new(0,py-.075+(level-1)*step+ladder.size.Y/2,0),nil,"Access",true)
-        end
+    local foot=add("Pallet",Vector3.new(0,py/2+.025,0),nil,"Foundation",true);foot.grounded=true
+    for i=1,levels do add("Ladder",Vector3.new(0,py+.025+(i-1)*step+ladder.size.Y/2-.08,0),nil,"Access spine",true)end
+    local function sorted(selected)
+        local result={};for _,v in pairs(selected)do result[#result+1]=v end
+        table.sort(result,function(a,b)return a.z==b.z and a.x<b.x or a.z<b.z end);return result
     end
-    flatFloor(elevation,"Floor")
-    local floorTop=elevation+py
-    plan.floorTop=floorTop
-    plan.storage=Vector3.new(-plan.width/2+3,floorTop+.35,plan.depth/2-3)
-    local function perimeter(opening)
-        local front=-plan.depth/2+py/2
-        local back=plan.depth/2-py/2
-        local middle=(nx+1)/2
-        for column=1,nx do
-            local x=(column-middle)*sx
-            add("Pallet",Vector3.new(x,floorTop+pz/2-.035,back),CFrame.Angles(math.pi/2,0,0),"Walls",true)
-            if not opening or column~=middle then
-                add("Pallet",Vector3.new(x,floorTop+pz/2-.035,front),CFrame.Angles(math.pi/2,0,0),"Walls",true)
+    local function deck(selected,y,stage,seed)
+        local first=assert(selected[seed or key(0,minZ)],"Deck entry unavailable")
+        local seen,queue={[key(first.x,first.z)]=true},{first}
+        local index=1
+        while index<=#queue do
+            local c=queue[index];index+=1
+            add("Pallet",at(c.x*sx,y+py/2,c.z*sz),nil,stage,true)
+            for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}})do
+                local id=key(c.x+d[1],c.z+d[2])
+                if selected[id]and not seen[id]then seen[id]=true;queue[#queue+1]=selected[id]end
             end
         end
-        for row=1,nz do
-            local z=(row-(nz+1)/2)*sz
-            for _,side in ipairs({-1,1}) do
-                add("Pallet",Vector3.new(side*(plan.width-py)/2,floorTop+px/2-.035,z),CFrame.Angles(0,0,math.pi/2),"Walls",true)
-            end
-        end
-        if opening then
-            local door=assert(catalog:shape("Door"))
-            local shelf=assert(catalog:shape("Modern Shelf"))
-            add("Door",Vector3.new(0,floorTop+door.size.Y/2-.035,front),nil,"Entrance",false)
-            for _,side in ipairs({-1,1}) do
-                add("Modern Shelf",Vector3.new(side*(door.size.X/2+shelf.size.X/2-.1),floorTop+shelf.size.Y/2-.035,-plan.depth/2+shelf.size.Z/2),nil,"Entrance",false)
-            end
-        end
+        assert(#queue==#sorted(selected),"Disconnected deck")
+        plan.decks[#plan.decks+1]={cells=selected,bottom=y,top=y+py,stage=stage}
     end
-    local function roof()
-        local bottom=floorTop+px-.08
-        flatFloor(bottom,"Roof")
-        return bottom+py
+    deck(cells,bottom,"Main deck")
+    local wh=pz-.08
+    local wallTop=top+wh
+    local function wall(x,z,y,yaw,stage)
+        return add("Pallet",at(x,y+pz/2-.08,z),CFrame.Angles(0,yaw,0)*CFrame.Angles(math.pi/2,0,0),stage or "Walls",true)
     end
-    local function furnishings(minimal)
-        local bed=catalog:shape("Blue Bed")
-        local lamp=catalog:shape("Table Lamp")
-        local tableShape=catalog:shape("Kitchen Table")
-        if bed then add("Blue Bed",Vector3.new(plan.width/2-bed.size.X/2-1.5,floorTop+bed.size.Y/2-.025,plan.depth/2-bed.size.Z/2-1),nil,"Furniture",false) end
-        if not minimal and tableShape then
-            add("Kitchen Table",Vector3.new(-plan.width/2+tableShape.size.X/2+2,floorTop+tableShape.size.Y/2-.025,0),nil,"Furniture",false)
-            if lamp then add("Table Lamp",Vector3.new(-plan.width/2+tableShape.size.X/2+2,floorTop+tableShape.size.Y+lamp.size.Y/2-.055,0),nil,"Lights",false) end
-            if rank>=2 then
-                local chair=catalog:shape("Chair")
-                if chair then for _,side in ipairs({-1,1}) do add("Chair",Vector3.new(-plan.width/2+tableShape.size.X/2+2,floorTop+chair.size.Y/2-.025,side*(tableShape.size.Z/2+1.5)),CFrame.Angles(0,side==1 and math.pi or 0,0),"Furniture",false) end end
+    local edges={{0,-1},{1,0},{0,1},{-1,0}}
+    local function shell(selected,y,doors,stage,openEdges)
+        for _,c in ipairs(sorted(selected))do for e,d in ipairs(edges)do
+            if not selected[key(c.x+d[1],c.z+d[2])]then
+                local x,z=c.x*sx+d[1]*(px-py)/2,c.z*sz+d[2]*(pz-py)/2
+                local yaw=(e==2 or e==4)and math.pi/2 or 0
+                local id=key(c.x,c.z)..":"..e
+                if not(openEdges and openEdges[id])then
+                    if doors and doors[id]then item("Door",x,z,y,yaw,"Entrance")else wall(x,z,y,yaw,stage)end
+                end
             end
-        elseif lamp then add("Table Lamp",Vector3.new(-plan.width/2+2,floorTop+lamp.size.Y/2-.025,-plan.depth/2+2),nil,"Lights",false) end
-        if rank>=2 then
-            local shelf=catalog:shape("Modern Shelf")
-            if shelf then add("Modern Shelf",Vector3.new(-plan.width/2+shelf.size.X/2+1,floorTop+shelf.size.Y/2-.025,plan.depth/2-shelf.size.Z/2-.8),CFrame.Angles(0,math.pi,0),"Storage",false) end
-        end
+        end end
     end
-    local function rails()
-        local rail=catalog:shape("Wall Shelf")
-        if not rail then return end
-        local width,depth=plan.width-2,plan.depth-2
-        local railsX=math.max(1,math.ceil(width/rail.size.X))
-        local railsZ=math.max(1,math.ceil(depth/rail.size.X))
-        local postName="Ladder"
-        local post=assert(catalog:shape(postName),"Rail supports unavailable")
-        for _,x in ipairs({-1,1}) do
-            for _,z in ipairs({-1,1}) do
-                add(postName,Vector3.new(x*(plan.width/2-.8),floorTop+post.size.Y/2-.035,z*(plan.depth/2-.8)),nil,"Rail supports",true)
+    local function rails(selected,y,skip,stage)
+        for _,c in ipairs(sorted(selected))do for e,d in ipairs(edges)do
+            if not selected[key(c.x+d[1],c.z+d[2])]and not(skip and skip[key(c.x,c.z)..":"..e])then
+                item("Small Bookcase",c.x*sx+d[1]*(px/2-1.2),c.z*sz+d[2]*(pz/2-1.2),y,(e==2 or e==4)and math.pi/2 or 0,stage or "Balustrades")
             end
-        end
-        local y=floorTop+math.min(3.4,post.size.Y-.1)
-        for _,side in ipairs({-1,1}) do
-            for index=1,railsX do
-                local x=(index-(railsX+1)/2)*((width-rail.size.X)/math.max(1,railsX-1))
-                if not (side==-1 and math.abs(x)<3) then add("Wall Shelf",Vector3.new(x,y,side*(plan.depth/2-.8)),nil,"Rails",false) end
-            end
-            for index=1,railsZ do
-                local z=(index-(railsZ+1)/2)*((depth-rail.size.X)/math.max(1,railsZ-1))
-                add("Wall Shelf",Vector3.new(side*(plan.width/2-.8),y,z),CFrame.Angles(0,math.pi/2,0),"Rails",false)
-            end
-        end
+        end end
     end
-    if kind=="House" then
-        perimeter(true)
-        roof()
-        furnishings(false)
+    local function gable(cx,z0,z1,width,y,stage)
+        local short=width<2.6*sx
+        local angle=math.rad(short and 40 or 28)
+        local length=short and pz or px
+        local projected=length*math.cos(angle)
+        local count=math.ceil((width/2+.35)/projected)
+        for row=z0,z1 do for _,side in ipairs({-1,1})do for i=count,1,-1 do
+            local distance=projected/2+(i-1)*(projected-.1)
+            local centerY=y+(width/2-distance)*math.tan(angle)+py/(2*math.cos(angle))-.055
+            local rotation=short and CFrame.Angles(0,math.pi/2,0)*CFrame.Angles(side*angle,0,0)or CFrame.Angles(0,0,-side*angle)
+            add("Pallet",at(cx+side*distance,centerY,row*sz),rotation,stage or "Pitched roof",true)
+        end end end
+    end
+    local function stair(x,endZ,y,rise,stage)
+        local s=assert(catalog:shape("Wall Shelf"));local n=math.ceil(rise/math.min(.65,s.size.Y-.045))
+        for i=1,n do add("Wall Shelf",at(x,y+s.size.Y/2-.035+(i-1)*rise/n,endZ-(n-i)*1.15),nil,stage,true)end
+    end
+    local function zone(name,x,z,w,d,y)plan.zones[#plan.zones+1]={name=name,center=at(x,y,z),width=w,depth=d,floor=y}end
+    local function lounge(x,z,w,d,y,name)
+        name=name or "Lounge";zone(name,x,z,w,d,y)
+        item("Black Carpet",x,z,y,math.pi/2,name)
+        item("Short White Couch",x-w/2+3.4,z,y,0,name)
+        local tableSlot=item("Mini Coffee Table",x+.3,z,y,0,name)
+        item("Small Plant",x+.3,z,y+tableSlot.size.Y,0,name)
+        item("Chair",x+w/2-2,z,y,-math.pi/2,name)
+        item("Metal Lamp",x+w/2-2.8,z+d/2-2.2,y,0,name)
+    end
+    local function bedroom(x,z,w,d,y,name)
+        name=name or "Bedroom";zone(name,x,z,w,d,y)
+        item("Black Queen Bed",x,z+1,y,0,name);item("Black Carpet",x,z-d/2+2.6,y,0,name)
+        for _,side in ipairs({-1,1})do local drawer=item("Drawer",x+side*5.7,z+3.4,y,0,name);item("Table Lamp",x+side*5.7,z+3.4,y+drawer.size.Y,0,name)end
+        local bookX=x-w/2+3.2
+        if name=="Barracks"then bookX+=3 end
+        item("Bookcase",bookX,z-d/2+2.1,y,0,name)
+    end
+    local function kitchen(x,z,w,d,y,name)
+        name=name or "Kitchen";zone(name,x,z,w,d,y)
+        item("Fridge",x-w/2+2.4,z+d/2-2.2,y,0,name)
+        local counter=item("Counter",x+1,z+d/2-2.5,y,math.pi/2,name)
+        item("Small Plant",x+1,z+d/2-2.5,y+counter.size.Y,0,name)
+        item("Kitchen Table",x+.8,z-2.8,y,0,name)
+        for _,side in ipairs({-1,1})do item("Chair",x+.8+side*6.4,z-2.8,y,side*math.pi/2,name)end
+    end
+    local function study(x,z,w,d,y,name)
+        name=name or "Study";zone(name,x,z,w,d,y)
+        local desk=item("Office Desk",x,z+d/2-2.6,y,0,name)
+        item("Table Lamp",x+2.5,z+d/2-2.6,y+desk.size.Y,0,name)
+        item("Office Chair",x,z+d/2-6.1,y,math.pi,name)
+        local bookX,bookZ=x-w/2+3.3,z-d/2+2.2
+        if name=="Observation desk"then bookX,bookZ=-sx*.8,sz end
+        item("Bookcase",bookX,bookZ,y,math.pi/2,name)
+    end
+    local function pantry(x,z,y)
+        zone("Pantry",x,z,12,8,y)
+        item("Wooden Shelf",x-3.5,z+1.6,y,0,"Pantry");item("Small Cabinet",x+3.6,z+1.4,y,math.pi/2,"Pantry")
+        plan.storage=at(x-4,y+.06,z-4)
+    end
+    local entrance={[key(0,minZ)..":1"]=true}
+    if kind=="House"then
+        local rooms={};for id,c in pairs(cells)do if c.z>=0 then rooms[id]=c end end
+        shell(rooms,top,{[key(0,0)..":1"]=true});gable(0,0,rank==1 and 1 or 2,3*sx,wallTop)
+        if rank==2 then local wing={};for id,c in pairs(rooms)do if c.x>=2 then wing[id]=c end end;deck(wing,wallTop-.06,"Wing terrace",key(2,1));rails(wing,wallTop+py-.06,nil)
+        elseif rank==3 then gable(3*sx,1,2,3*sx,wallTop,"Wing roof")end
+        if rank==1 then
+            zone("Cabin",0,sz/2,3*sx,2*sz,top)
+            item("Short White Couch",-sx,sz*.58,top,0,"Lounge");item("Mini Coffee Table",-sx/2,sz*.58,top,0,"Lounge")
+            item("Blue Bed",sx,sz*.62,top,0,"Bedroom")
+            local drawer=item("Drawer",sx-4.2,sz,top,0,"Bedroom");item("Table Lamp",sx-4.2,sz,top+drawer.size.Y,0,"Bedroom")
+            item("Counter",-sx,-1,top,math.pi/2,"Kitchen");item("Fridge",-sx+6,-1.4,top,0,"Kitchen");pantry(-sx*.35,sz*1.13,top)
+        else
+            lounge(-sx*.65,sz*.4,18,16,top);bedroom(sx*.6,sz*.45,17,16,top)
+            kitchen((rank==3 and 3 or 2.5)*sx,sz*1.5,(rank==3 and 3 or 2)*sx-2,2*sz-2,top)
+            pantry(-sx*.7,sz*1.95,top)
+            if rank==3 then
+                local loft={[key(0,2)]={x=0,z=2},[key(1,2)]={x=1,z=2}};local lb=top+6.9
+                stair(0,sz*1.5-.25,top,lb+py-top,"Loft stairs");deck(loft,lb,"Loft",key(1,2))
+                item("Office Desk",sx*.7,sz*2+.9,lb+py,0,"Loft study");item("Office Chair",sx*.7,sz*2-3,lb+py,math.pi,"Loft study")
+                zone("Loft study",sx*.5,sz*2,2*sx,sz,lb+py)
+            end
+        end
+        local porch={};for id,c in pairs(cells)do if c.z<0 then porch[id]=c end end
+        rails(porch,top,{[key(0,-1)..":1"]=true,[key(0,-1)..":3"]=true},"Porch")
+        item("Small Plant",-3.2,minZ*sz+1,top,0,"Porch")
+    elseif kind=="Mansion"then
+        local rooms={};for id,c in pairs(cells)do if c.z>=-1 then rooms[id]=c end end
+        shell(rooms,top,{[key(0,-1)..":1"]=true},"Lower facade")
+        local upper={};for id,c in pairs(rooms)do if not(c.x==0 and(c.z==0 or c.z==1))then upper[id]=c end end
+        local ub=wallTop-.08;deck(upper,ub,"Upper floor",key(-1,-1));local ut=ub+py
+        local atriumEdges={}
+        for _,c in ipairs(sorted(upper))do for e,d in ipairs(edges)do
+            local neighbour=key(c.x+d[1],c.z+d[2])
+            if rooms[neighbour]and not upper[neighbour]then
+                atriumEdges[key(c.x,c.z)..":"..e]=true
+                if not(c.x==0 and c.z==2 and e==1)then
+                    item("Small Bookcase",c.x*sx+d[1]*(sx/2-1.2),c.z*sz+d[2]*(sz/2-1.2),ut,(e==2 or e==4)and math.pi/2 or 0,"Gallery railing")
+                end
+            end
+        end end
+        shell(upper,ut,{[key(0,-1)..":1"]=true},"Upper facade",atriumEdges)
+        stair(0,sz*1.5-.25,top,ut-top,"Grand staircase")
+        gable(0,0,2,5*sx,ut+wh,"Central roof")
+        for _,side in ipairs({-1,1})do
+            local wing={};for id,c in pairs(rooms)do if side*c.x>=3 then wing[id]=c end end
+            deck(wing,ut+wh-.06,"Wing roof terrace",key(side*3,-1));rails(wing,ut+wh+py-.06,nil,"Roof parapet")
+            if rank==3 then gable(side*4*sx,-1,2,3*sx,ut+wh+py-.06,"Wing gables")end
+        end
+        local porch={};for id,c in pairs(cells)do if c.z==-2 then porch[id]=c end end
+        rails(porch,top,{[key(0,-2)..":1"]=true,[key(0,-2)..":3"]=true},"Entrance terrace")
+        for _,side in ipairs({-1,1})do
+            local x=side*((2*rank-1)*sx/2-1.6)
+            local column=item("Wooden Shelf",x,-sz*2,top,math.pi/2,"Portico columns")
+            item("Small Plant",x,-sz*2,top+column.size.Y,0,"Portico planters")
+        end
+        deck(porch,top+catalog:shape("Wooden Shelf").size.Y-.06,"Portico canopy",key(-(rank-1),-2))
+        local partitions={}
+        local function roomCells(x0,x1,z0,z1)
+            local result={};for x=x0,x1 do for z=z0,z1 do local id=key(x,z);if rooms[id]then result[id]={x=x,z=z}end end end;return result
+        end
+        local function partition(selected,y,doors)
+            for _,c in ipairs(sorted(selected))do for e,d in ipairs(edges)do
+                local neighbour=key(c.x+d[1],c.z+d[2])
+                if rooms[neighbour]and not selected[neighbour]then
+                    local x,z=c.x*sx+d[1]*sx/2,c.z*sz+d[2]*sz/2
+                    local id=string.format("%.3f:%.3f:%.3f:%d",x,y,z,(e==2 or e==4)and 1 or 0)
+                    local door=doors and doors[key(c.x,c.z)..":"..e]==true
+                    local existing=partitions[id]
+                    if not existing then partitions[id]={x=x,z=z,y=y,yaw=(e==2 or e==4)and math.pi/2 or 0,door=door}
+                    elseif door then existing.door=true end
+                end
+            end end
+        end
+        partition(roomCells(-2,-1,0,1),top,{[key(-1,0)..":2"]=true,[key(-2,1)..":3"]=true})
+        partition(roomCells(1,2,0,1),top,{[key(1,0)..":4"]=true})
+        partition(roomCells(-(rank+2),-3,-1,2),top,{[key(-3,0)..":2"]=true})
+        partition(roomCells(3,rank+2,-1,2),top,{[key(3,0)..":4"]=true})
+        local suiteStart=rank==1 and 2 or 3
+        partition(roomCells(-(rank+2),-suiteStart,0,2),ut,{[key(-suiteStart,0)..":2"]=true,[key(-3,0)..":1"]=true})
+        partition(roomCells(suiteStart,rank+2,0,2),ut,{[key(suiteStart,0)..":4"]=true,[key(3,0)..":1"]=true})
+        if rank==1 then partition(roomCells(1,1,1,2),ut,{[key(1,1)..":1"]=true})
+        else partition(roomCells(1,2,2,2),ut,{[key(2,2)..":1"]=true})end
+        local partitionKeys={};for id in pairs(partitions)do partitionKeys[#partitionKeys+1]=id end;table.sort(partitionKeys)
+        for _,id in ipairs(partitionKeys)do local p=partitions[id]
+            if p.door then item("Door",p.x,p.z,p.y,p.yaw,"Room door")else wall(p.x,p.z,p.y,p.yaw,"Room walls")end
+        end
+        lounge(-sx*1.5,sz*.4,20,18,top,"Reception");kitchen(sx*1.5,sz*.45,20,18,top,"Dining kitchen")
+        local libraryX=(rank+5)*sx/2
+        study(-libraryX,sz*1.5,rank*sx-2,2*sz-2,top,"Library desk")
+        item("Bookcase",-libraryX,-sz-1,top,0,"Library shelves")
+        if rank>=2 then lounge(-libraryX,-sz*.5,rank*sx-2,2*sz-2,top,"Reading room")
+        else item("Chair",-libraryX,-sz*.5,top,0,"Reading nook");zone("Reading nook",-libraryX,-sz*.5,sx-2,sz,top)end
+        pantry(-sx*1.1,sz*1.95,top)
+        if rank>=2 then lounge(libraryX,sz*.5,rank*sx-2,2*sz-2,top,"Conservatory")
+        else item("Backyard Chair",libraryX,0,top,0,"Conservatory");zone("Conservatory",libraryX,0,sx-2,2*sz,top)end
+        item("Tall Plant",libraryX,sz*1.9,top,0,"Conservatory")
+        local suiteX=rank==1 and 2.5 or rank==2 and 3.5 or 4
+        local suiteW=(rank==1 and 2 or rank)*sx-2
+        bedroom(-suiteX*sx,sz,suiteW,3*sz-2,ut,"Primary suite");bedroom(suiteX*sx,sz,suiteW,3*sz-2,ut,"Guest suite")
+        if rank==1 then
+            zone("Bathroom",sx,sz*1.5,sx-2,2*sz-2,ut)
+            item("Bathtub",sx-.8,sz*1.5+3,ut,math.pi/2,"Bathroom");item("Toilet",sx+2.4,sz*.9,ut,0,"Bathroom")
+        else
+            zone("Bathroom",sx*1.5,sz*2,2*sx-2,sz-2,ut)
+            item("Bathtub",sx*1.3,sz*2+.3,ut,0,"Bathroom");item("Toilet",sx*2.15,sz*2-1,ut,0,"Bathroom")
+        end
+        if rank>=2 then lounge(-sx*1.5,sz*1.35,20,16,ut,"Gallery lounge");study(sx*1.25,-sz*.2,20,17,ut,"Private study")end
+        item("Long Rug",0,-sz*.9,top,0,"Foyer");zone("Double-height hall",0,sz*.5,sx,2*sz,top)
+    elseif kind=="Sky base"then
+        local cabin={};for x=-1,1 do for z=1,2 do cabin[key(x,z)]={x=x,z=z}end end
+        shell(cabin,top,{[key(0,1)..":1"]=true});gable(0,1,2,3*sx,wallTop,"Cabin roof")
+        local balcony={};for id,c in pairs(cells)do if not cabin[id]then balcony[id]=c end end
+        rails(balcony,top,entrance,"Viewing decks")
+        lounge(-sx*.6,sz*1.5,17,16,top);bedroom(sx*.65,sz*1.5,17,16,top)
+        item("Wooden Shelf",-sx*.7,sz*.95,top,0,"Supplies");plan.storage=at(-sx*.4,top+.06,1.7)
+        if rank>=2 then item("Outdoor Table",-2*sx+.8,sz*1.4,top,math.pi/2,"Sun deck");item("Backyard Chair",-2*sx-3.3,sz*.95,top,math.pi/2,"Sun deck");item("Tall Plant",2*sx,sz*1.8,top,0,"Garden deck")end
         if rank==3 then
-            local loftBottom=floorTop+5.8
-            for column=1,nx do add("Pallet",Vector3.new((column-(nx+1)/2)*sx,loftBottom+py/2,plan.depth/2-pz/2-.2),nil,"Loft",true) end
-            local ladderSize=ladder.size
-            add("Ladder",Vector3.new(plan.width/2-2,floorTop+ladderSize.Y/2-.035,plan.depth/2-pz-1),nil,"Access",false)
+            zone("Open-air kitchen",0,sz*3,3*sx,sz,top)
+            local counter=item("Counter",-sx*.65,sz*3,top,math.pi/2,"Open-air kitchen");item("Small Plant",-sx*.65,sz*3,top+counter.size.Y,0,"Open-air kitchen");item("Fridge",sx*.6,sz*3,top,0,"Open-air kitchen")
         end
-    elseif kind=="Fort" then
-        perimeter(true)
-        furnishings(rank==1)
-        if rank>=2 then
-            for _,side in ipairs({-1,1}) do
-                local x=side*(plan.width-px)/2
-                add("Pallet",Vector3.new(x,floorTop+px+py/2-.075,(plan.depth-pz)/2),nil,"Lookouts",true)
-                add("Ladder",Vector3.new(x,floorTop+ladder.size.Y/2-.035,(plan.depth-pz)/2-2),nil,"Access",false)
+        item("Metal Lamp",-sx,0,top,0,"Landing")
+    elseif kind=="Fort"then
+        shell(cells,top,entrance,"Defensive walls")
+        for _,c in ipairs(sorted(cells))do
+            if c.z>=0 and(c.z==0 or c.z==maxZ or math.abs(c.x)==maxX)then
+                add("Pallet",at(c.x*sx,wallTop+py/2-.06,c.z*sz),nil,"Battlements",true)
+                item("Small Bookcase",c.x*sx,c.z*sz,wallTop+py-.06,0,"Crenellations")
             end
         end
-        if rank==3 then
-            for column=1,nx do add("Pallet",Vector3.new((column-(nx+1)/2)*sx,floorTop+px+py/2-.075,(plan.depth-pz)/2),nil,"Rear cover",true) end
-        end
-    elseif kind=="Sky base" then
-        if rank==3 then perimeter(true);roof() else rails();flatFloor(floorTop+ladder.size.Y-.08,"Canopy") end
-        furnishings(rank==1)
-    elseif kind=="Watchtower" then
-        rails()
-        local lamp=catalog:shape("Table Lamp")
-        if lamp then add("Table Lamp",Vector3.new(0,floorTop+lamp.size.Y/2-.025,0),nil,"Lights",false) end
-        flatFloor(floorTop+ladder.size.Y-.08,"Canopy")
+        item("Ladder",sx*.65,sz*math.max(1,maxZ-1),top,0,"Wall access")
+        if rank==1 then item("Blue Bunk Bed",-sx*.65,sz,top,0,"Barracks");pantry(sx*.45,sz*1.15,top)
+        else bedroom(-sx*.9,sz*1.2,19,19,top,"Barracks");kitchen(sx*.9,sz*1.25,20,19,top,"Mess hall");pantry(-sx*.7,sz*3.6,top)end
+        if rank==3 then study(0,sz*2.65,20,15,top,"Command room")end
+        item("Metal Lamp",0,-sz*.25,top,0,"Gatehouse")
+    elseif kind=="Watchtower"then
+        rails(cells,top,entrance,"Observation railing")
+        for _,p in ipairs({{0,0},{0,sz*2},{-sx,sz},{sx,sz}})do item("Ladder",p[1],p[2],top,0,"Canopy supports")end
+        local canopy={};for x=-1,1 do for z=0,2 do canopy[key(x,z)]={x=x,z=z}end end
+        local cap=top+ladder.size.Y-.08;deck(canopy,cap,"Canopy beams",key(0,0));gable(0,0,2,3*sx,cap+py,"Lookout canopy")
+        study(0,sz,19,16,top,"Observation desk");item("Metal Lamp",sx*.5,sz,top,0,"Signal light");plan.storage=at(-sx*.5,top+.06,sz*1.1)
+        if rank>=2 then item("Backyard Chair",-2*sx,sz,top,math.pi/2,"West lookout");item("Backyard Chair",2*sx,sz,top,-math.pi/2,"East lookout")end
+        if rank==3 then item("Small Plant",0,sz*3,top,0,"Rear balcony")end
     else
-        if rank>=2 then rails();flatFloor(floorTop+ladder.size.Y-.08,"Canopy") end
-        if rank==3 then furnishings(true) end
+        rails(cells,top,entrance,"Deck edges");lounge(-sx*.65,sz*.45,18,16,top,"Outdoor lounge");pantry(sx*.65,sz*.7,top)
+        if rank>=2 then
+            local canopy={};for x=-1,0 do for z=0,1 do canopy[key(x,z)]={x=x,z=z}end end
+            for _,p in ipairs({{-sx*1.3,-sz*.3},{sx*.3,-sz*.3},{-sx*1.3,sz*1.3},{sx*.3,sz*1.3}})do item("Ladder",p[1],p[2],top,0,"Pergola posts")end
+            local cap=top+ladder.size.Y-.08;deck(canopy,cap,"Pergola beams",key(-1,0));gable(-sx*.5,0,1,2*sx,cap+py,"Pergola roof")
+            item("Outdoor Table",-2*sx,sz*1.6,top,math.pi/2,"Dining deck");item("Backyard Chair",2*sx,sz*2,top,math.pi/2,"Sun terrace")
+        end
+        if rank==3 then bedroom(-sx*.4,sz*2.7,19,16,top,"Sleeping deck")end
     end
-    local minimum,maximum=Vector3.new(math.huge,math.huge,math.huge),Vector3.new(-math.huge,-math.huge,-math.huge)
-    for _,slot in ipairs(plan.slots) do
-        local cf,size=slot.box,slot.size
-        local half=Vector3.new(math.abs(cf.RightVector.X)*size.X+math.abs(cf.UpVector.X)*size.Y+math.abs(cf.LookVector.X)*size.Z,math.abs(cf.RightVector.Y)*size.X+math.abs(cf.UpVector.Y)*size.Y+math.abs(cf.LookVector.Y)*size.Z,math.abs(cf.RightVector.Z)*size.X+math.abs(cf.UpVector.Z)*size.Y+math.abs(cf.LookVector.Z)*size.Z)/2
-        minimum=minimum:Min(cf.Position-half)
-        maximum=maximum:Max(cf.Position+half)
+    local low,high=Vector3.one*math.huge,Vector3.one*-math.huge
+    for _,slot in ipairs(plan.slots)do
+        local cf,s=slot.box,slot.size
+        local half=Vector3.new(math.abs(cf.RightVector.X)*s.X+math.abs(cf.UpVector.X)*s.Y+math.abs(cf.LookVector.X)*s.Z,math.abs(cf.RightVector.Y)*s.X+math.abs(cf.UpVector.Y)*s.Y+math.abs(cf.LookVector.Y)*s.Z,math.abs(cf.RightVector.Z)*s.X+math.abs(cf.UpVector.Z)*s.Y+math.abs(cf.LookVector.Z)*s.Z)/2
+        low=low:Min(cf.Position-half);high=high:Max(cf.Position+half)
     end
-    plan.boundsCenter=(minimum+maximum)/2
-    plan.boundsSize=maximum-minimum
-    plan.count=#plan.slots
+    plan.boundsCenter,plan.boundsSize,plan.height,plan.count=(low+high)/2,high-low,high.Y,#plan.slots
     return plan
 end
 
-function Planner.world(slot,origin)
-    return origin*slot.pivot
-end
-
+function Planner.world(slot,origin)return origin*slot.pivot end
 return Planner
 
 end)()
@@ -722,7 +865,7 @@ function Worker:run(kind,fn,returnPoint)
 end
 
 function Worker:buildKey(plan,origin)
-    local values={plan.kind,plan.complexity,tostring(plan.count)}
+    local values={plan.kind,plan.complexity,tostring(plan.revision or 1),tostring(plan.count)}
     for _,number in ipairs({origin:GetComponents()}) do table.insert(values,string.format("%.2f",number)) end
     return table.concat(values,":")
 end
@@ -731,7 +874,7 @@ function Worker:placeSlot(model,target,slot,active)
     local ok,record=self.native:place(model,target,active)
     if not ok then return false,record end
     local original=record.original
-    local grounded=slot.box.Position.Y<2 or slot.stage=="Footings" or slot.stage=="Access footing"
+    local grounded=slot.grounded==true or slot.stage=="Footings" or slot.stage=="Access footing"
     for attempt=1,2 do
         if record.anchored or grounded then break end
         assert(active(),"Cancelled")
@@ -759,7 +902,7 @@ function Worker:build(plan,origin)
     local key=self:buildKey(plan,origin)
     local saved=self.completed[key]
     if not saved then saved={};self.completed[key]=saved end
-    local returnPoint=origin*CFrame.new(0,plan.floorTop+3,-plan.depth/4)
+    local returnPoint=origin*CFrame.new(plan.arrival or Vector3.new(0,plan.floorTop+3,-plan.depth/4))
     return self:run("Building",function(active)
         local manifest={slots={}}
         for _,slot in ipairs(plan.slots) do
@@ -961,7 +1104,7 @@ local Scene = {}
 Scene.__index = Scene
 
 function Scene.new(catalog)
-    return setmetatable({catalog=catalog,world=nil,view=nil,generation=0,visible=true,angle=math.rad(-45)},Scene)
+    return setmetatable({catalog=catalog,world=nil,view=nil,generation=0,visible=true,angle=math.rad(-45),inside=false},Scene)
 end
 
 local function cleanClone(template,ghost)
@@ -1012,10 +1155,35 @@ end
 
 function Scene:frame(plan)
     if not self.camera or not plan then return end
-    local center=plan.boundsCenter
-    local radius=math.max(10,plan.boundsSize.Magnitude/2)
+    local center,size=plan.boundsCenter,plan.boundsSize
+    if self.inside then
+        center=Vector3.new(center.X,(plan.floorTop+plan.height)/2,center.Z)
+        size=Vector3.new(size.X,math.max(8,plan.height-plan.floorTop),size.Z)
+    end
+    local radius=math.max(10,size.Magnitude/2)
     local offset=Vector3.new(math.cos(self.angle),.72,math.sin(self.angle)).Unit*radius/math.sin(math.rad(20))
     self.camera.CFrame=CFrame.lookAt(center+offset,center)
+end
+
+function Scene:applyCutaway()
+    if not self.view then return end
+    for _,model in ipairs(self.view:GetChildren())do
+        local stage=(model:GetAttribute("BuildStage")or ""):lower()
+        local hide=self.inside and(stage:find("roof",1,true)or stage:find("canopy",1,true)or stage:find("facade",1,true)or stage:find("walls",1,true)or stage=="upper floor"or stage=="loft"or stage=="pitched roof")
+        for _,part in ipairs(model:GetDescendants())do
+            if part:IsA("BasePart")or part:IsA("Decal")then
+                local original=part:GetAttribute("PreviewTransparency")
+                if original==nil then original=part.Transparency;part:SetAttribute("PreviewTransparency",original)end
+                part.Transparency=hide and 1 or original
+            end
+        end
+    end
+    self:frame(self.plan)
+end
+
+function Scene:toggleInside()
+    self.inside=not self.inside
+    self:applyCutaway()
 end
 
 function Scene:rotate(delta)
@@ -1042,6 +1210,7 @@ function Scene:build(plan,origin,active)
             clone.Parent=world
             if self.viewWorld then
                 local copy=cleanClone(shape.template,false)
+                copy:SetAttribute("BuildStage",slot.stage)
                 copy:PivotTo(slot.pivot)
                 copy.Parent=view
             end
@@ -1055,6 +1224,7 @@ function Scene:build(plan,origin,active)
     world:PivotTo(origin)
     world.Parent=self.visible and workspace.CurrentCamera or nil
     if self.viewWorld then view.Parent=self.viewWorld end
+    self:applyCutaway()
     self:frame(plan)
     return true
 end
@@ -1105,19 +1275,19 @@ function Scene:fromCursor(yaw,position)
 end
 
 function Scene:clearSite(plan,origin)
-    local center=origin*plan.boundsCenter
     local params=OverlapParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     local excluded={workspace.CurrentCamera}
     if game.Players.LocalPlayer.Character then table.insert(excluded,game.Players.LocalPlayer.Character) end
     params.FilterDescendantsInstances=excluded
-    params.MaxParts=160
-    local box=CFrame.new(center)*origin.Rotation
-    local parts=workspace:GetPartBoundsInBox(box,plan.boundsSize+Vector3.new(.2,.2,.2),params)
-    for _,part in ipairs(parts) do
-        local bottom=origin.Position.Y
-        local half=math.abs(part.CFrame.RightVector.Y)*part.Size.X/2+math.abs(part.CFrame.UpVector.Y)*part.Size.Y/2+math.abs(part.CFrame.LookVector.Y)*part.Size.Z/2
-        if part.Position.Y+half>bottom+.15 and (part.CanCollide or part.Transparency<.99) then return false end
+    params.MaxParts=80
+    for index,slot in ipairs(plan.slots)do
+        local parts=workspace:GetPartBoundsInBox(origin*slot.box,slot.size+Vector3.new(.04,.04,.04),params)
+        for _,part in ipairs(parts)do
+            local half=math.abs(part.CFrame.RightVector.Y)*part.Size.X/2+math.abs(part.CFrame.UpVector.Y)*part.Size.Y/2+math.abs(part.CFrame.LookVector.Y)*part.Size.Z/2
+            if part.Position.Y+half>origin.Position.Y+.08 and(part.CanCollide or part.Transparency<.99)then return false end
+        end
+        if index%32==0 then task.wait()end
     end
     return true
 end
@@ -1138,7 +1308,7 @@ function Scene:findSite(plan,yaw,active)
             local flat=true
             for _,x in ipairs({-.46,.46}) do
                 for _,z in ipairs({-.46,.46}) do
-                    local localPoint=plan.boundsCenter+Vector3.new(x*plan.boundsSize.X,-plan.boundsCenter.Y,z*plan.boundsSize.Z)
+                    local localPoint=Vector3.new(x*plan.footprintSize.X,0,z*plan.footprintSize.Z)
                     local sample=self:ground(origin*localPoint)
                     if not sample or math.abs(sample.Y-ground.Y)>.2 then flat=false;break end
                 end
@@ -1532,7 +1702,7 @@ local function short(value) return tostring(value):gsub("^.-:%d+: ",""):match("[
 function app:UpdateHome()
     if not self.origin or not self.plan or self.customHome then return end
     self.home=self.origin*CFrame.new(self.plan.storage)
-    self.homeStand=self.origin*CFrame.new(0,self.plan.floorTop+3,-self.plan.depth/4)
+    self.homeStand=self.origin*CFrame.new(self.plan.arrival or Vector3.new(0,self.plan.floorTop+3,-self.plan.depth/4))
 end
 function app:Manifest()
     if not self.plan then return end
@@ -1553,7 +1723,7 @@ function app:Rebuild()
     self:message("Preview")
     task.spawn(function()
         local success,message=pcall(function()
-            local plan=Planner.create(catalog,config.Build.Type,config.Build.Complexity,config.Build.Type=="Sky base" and config.Build.Height or nil)
+            local plan=Planner.create(catalog,config.Build.Type,config.Build.Complexity,config.Build.Height)
             local _,_,root=movement:character()
             assert(root,"Character unavailable")
             if not self.origin then
@@ -1636,7 +1806,7 @@ end
 c.kind=blueprint:Dropdown({Text="Base",Options=Planner.Types,Value=config.Build.Type,Callback=function(value)config.Build.Type=value;app:SchedulePlan()end})
 app.cursor=Mouse.new(window.Gui,c.kind._row)
 c.complexity=blueprint:Dropdown({Text="Complexity",Options=Planner.Complexities,Value=config.Build.Complexity,Callback=function(value)config.Build.Complexity=value;app:SchedulePlan()end})
-c.height=blueprint:Slider({Text="Sky height",Min=12,Max=120,Step=2,Value=config.Build.Height,Suffix=" studs",Callback=function(value)config.Build.Height=value;app:SchedulePlan()end})
+c.height=blueprint:Slider({Text="Base height",Min=12,Max=120,Step=2,Value=config.Build.Height,Suffix=" studs",Callback=function(value)config.Build.Height=value;app:SchedulePlan()end})
 local actions=blueprint:Row()
 c.build=actions:Button({Text="Build",Callback=function()app:Build()end})
 c.cancel=actions:Button({Text="Cancel",Callback=function()app:Cancel()end})
@@ -1645,6 +1815,7 @@ c.status=blueprint:Paragraph({Text="Indexing"})
 c.info=preview:Paragraph({Text="—"})
 local viewButtons=preview:Row()
 viewButtons:Button({Text="Rotate",Callback=function()scene:rotate(45)end})
+viewButtons:Button({Text="Cutaway",Callback=function()scene:toggleInside()end})
 preview:Toggle({Text="World preview",Value=config.Build.Preview,Callback=function(value)config.Build.Preview=value;scene:show(value and not worker.job);app:ScheduleSave()end})
 local placeButtons=placement:Row()
 c.here=placeButtons:Button({Text="Here",Callback=function()app:Here()end})
@@ -1728,8 +1899,7 @@ app:Connect(Run.Heartbeat,function(dt)
     local busy=worker.job~=nil
     local enabled=app.ready and not app.preparing and not busy
     for _,control in ipairs({c.kind,c.complexity,c.rotation,c.here,c.pick,c.autoPlace,c.build}) do control:SetEnabled(enabled)end
-    c.height:SetVisible(config.Build.Type=="Sky base")
-    c.height:SetEnabled(enabled and config.Build.Type=="Sky base")
+    c.height:SetEnabled(enabled)
     c.cancel:SetEnabled(busy or app.picking)
     if busy then app.status=worker.status
     elseif lastJob then app.status=worker.status;scene:show(config.Build.Preview);app:Manifest();app:Save() end
