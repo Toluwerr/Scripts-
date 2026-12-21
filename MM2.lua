@@ -1,0 +1,1965 @@
+local PreviousConfig = {}
+local savedConfig = _G.MM2 and _G.MM2.Config or _G.MM2Config
+if type(savedConfig) == "table" then
+    for name, group in pairs(savedConfig) do
+        if type(group) == "table" then PreviousConfig[name] = table.clone(group) end
+    end
+end
+
+if _G.MM2 and type(_G.MM2.Unload) == "function" then
+	pcall(_G.MM2.Unload)
+	_G.MM2 = nil
+end
+
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau"))()
+
+local roundModule: any = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CurrentRoundClient")
+local moduleLoaded, CurrentRoundClient = pcall(require, roundModule)
+assert(moduleLoaded, CurrentRoundClient)
+local GameplayRemotes = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Gameplay")
+
+local Window
+local Unload
+local Running = true
+
+local RoleColors = {
+	Murderer = Color3.fromRGB(255, 64, 64),
+	Sheriff = Color3.fromRGB(64, 132, 255),
+	Hero = Color3.fromRGB(255, 214, 64),
+	Innocent = Color3.fromRGB(72, 220, 96),
+	Zombie = Color3.fromRGB(150, 200, 50),
+	Survivor = Color3.fromRGB(110, 200, 240),
+	Freezer = Color3.fromRGB(150, 220, 250),
+	Runner = Color3.fromRGB(60, 220, 120),
+	Red = Color3.fromRGB(217, 35, 35),
+	Blue = Color3.fromRGB(63, 176, 224),
+	Juggernaut = Color3.fromRGB(217, 35, 35),
+	Gladiator = Color3.fromRGB(63, 176, 224),
+	Team1 = Color3.fromRGB(217, 35, 35),
+	Team2 = Color3.fromRGB(63, 176, 224),
+}
+
+local HostileRoles = {
+	Murderer = true,
+	Zombie = true,
+	Freezer = true,
+	Juggernaut = true,
+}
+
+local LawRoles = {
+	Sheriff = true,
+	Hero = true,
+	Survivor = true,
+	Gladiator = true,
+}
+
+local Config = {
+	ESP = {
+		Enabled = false,
+		Murderer = true,
+		Sheriff = true,
+		Innocent = true,
+		Highlights = true,
+		GunHighlight = true,
+        Teammates = true,
+        Opponents = true,
+		Names = true,
+		Distance = true,
+		Tracers = false,
+	},
+	Movement = {
+		SpeedEnabled = false,
+		SpeedValue = 24,
+		JumpEnabled = false,
+		JumpValue = 60,
+		InfJump = false,
+		Noclip = false,
+		Fly = false,
+		FlySpeed = 80,
+		ClickTp = false,
+		ClickTpDist = 500,
+	},
+	Combat = {
+		AutoThrow = false,
+        AutoDodge = false,
+		AutoShoot = false,
+		ShootRadius = 120,
+		ThrowRadius = 120,
+		AimRadius = 360,
+	},
+	Misc = {
+		GunNotify = true,
+		AutoGrab = false,
+		AutoCoins = false,
+		AntiTrap = false,
+        FPSMode = false,
+	},
+}
+
+for name, group in pairs(Config) do
+    local previous = PreviousConfig[name]
+    if previous then
+        for key, value in pairs(previous) do
+            if type(group[key]) == type(value) then group[key] = value end
+        end
+    end
+end
+local State: {[string]: any} = {
+    PlayerData = {},
+    LastCoinSweep = 0,
+    GunSeen = false,
+    KnifeSpeed = 96,
+    Attacks = 0,
+    Errors = 0,
+}
+
+local Connections = {}
+
+local function connect(signal, fn)
+	local connection = signal:Connect(function(...)
+		if Running then
+			local ok, err = pcall(fn, ...)
+			if not ok then
+				State.Errors += 1
+				State.LastError = tostring(err)
+			end
+		end
+	end)
+	table.insert(Connections, connection)
+	return connection
+end
+
+local Lighting = game:GetService("Lighting")
+local fpsOriginals = setmetatable({}, {__mode = "k"})
+
+local function reduceProperty(instance, property, value)
+    local ok, current = pcall(function() return instance[property] end)
+    if not ok or current == value then return end
+    local properties = fpsOriginals[instance]
+    if not properties then properties = {}; fpsOriginals[instance] = properties end
+    if not properties[property] then properties[property] = {Original = current, Applied = value} end
+    pcall(function() instance[property] = value end)
+end
+
+local function protectedEffect(instance)
+    local parent = instance.Parent
+    while parent and parent ~= Workspace do
+        if parent:IsA("Tool") or parent:HasTag("ThrowingKnife") then return true end
+        if parent:IsA("Model") and parent:FindFirstChildOfClass("Humanoid") then return true end
+        parent = parent.Parent
+    end
+    return false
+end
+
+local function reduceEffect(instance)
+    if instance:IsA("BloomEffect") or instance:IsA("DepthOfFieldEffect")
+        or instance:IsA("SunRaysEffect") or instance:IsA("Clouds") then
+        reduceProperty(instance, "Enabled", false)
+    elseif instance:IsA("ParticleEmitter") and not protectedEffect(instance) then
+        reduceProperty(instance, "Enabled", false)
+    end
+end
+
+local function setFPSMode(enabled)
+    Config.Misc.FPSMode = enabled == true
+    if Config.Misc.FPSMode then
+        reduceProperty(Lighting, "GlobalShadows", false)
+        reduceProperty(Lighting, "EnvironmentSpecularScale", 0)
+        local terrain = Workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            reduceProperty(terrain, "WaterWaveSize", 0)
+            reduceProperty(terrain, "WaterWaveSpeed", 0)
+            reduceProperty(terrain, "WaterReflectance", 0)
+        end
+        local ok, settings = pcall(function() return UserSettings():GetService("UserGameSettings") end)
+        if ok then reduceProperty(settings, "SavedQualityLevel", Enum.SavedQualitySetting.QualityLevel1) end
+        for _, instance in ipairs(Workspace:GetDescendants()) do reduceEffect(instance) end
+        for _, instance in ipairs(Lighting:GetDescendants()) do reduceEffect(instance) end
+    else
+        for instance, properties in pairs(fpsOriginals) do
+            for property, values in pairs(properties) do
+                pcall(function()
+                    if instance[property] == values.Applied then instance[property] = values.Original end
+                end)
+            end
+        end
+        table.clear(fpsOriginals)
+    end
+end
+
+connect(Workspace.DescendantAdded, function(instance)
+    if Config.Misc.FPSMode then reduceEffect(instance) end
+end)
+connect(Lighting.DescendantAdded, function(instance)
+    if Config.Misc.FPSMode then reduceEffect(instance) end
+end)
+
+local function getCamera()
+	return Workspace.CurrentCamera
+end
+
+local function getCharacter()
+	return LocalPlayer.Character
+end
+
+local function getHumanoid()
+	local character = getCharacter()
+	return character and character:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot()
+	local character = getCharacter()
+	return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getPlayerData(player)
+	local data = State.PlayerData[player.Name] or State.PlayerData[tostring(player.UserId)] or State.PlayerData[player.UserId]
+	if type(data) == "table" then
+		return data
+	end
+	return nil
+end
+
+local function getRole(player)
+	local data = getPlayerData(player)
+	local role = data and data.Role or player:GetAttribute("Role")
+	if type(role) == "string" and role ~= "" then
+		return role
+	end
+	return nil
+end
+
+local function isAlive(player)
+    if player:GetAttribute("Alive") == false then return false end
+    local data = getPlayerData(player)
+    if not data and player:GetAttribute("Alive") ~= true then return false end
+    local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    return (not data or data.Dead ~= true) and humanoid ~= nil and humanoid.Health > 0
+end
+
+local function getMode()
+    if game.PlaceId == 636649648 or game.PlaceId == 594100598 then return "Assassin" end
+    return Workspace:GetAttribute("GameMode") or State.Mode or "Classic"
+end
+
+local function teamKey(value)
+    if typeof(value) == "Instance" and value:IsA("Team") then value = value.Name end
+    if type(value) ~= "string" and type(value) ~= "number" then return nil end
+    local key = tostring(value):lower():gsub("[%s_%-]", "")
+    if key == "" or key == "lobby" or key == "spectator" or key == "spectators" or key == "playing" then return nil end
+    if key == "red" or key == "team1" or key == "1" then return "Team1" end
+    if key == "blue" or key == "team2" or key == "2" then return "Team2" end
+    return key
+end
+
+local function getTeam(player)
+    local roster = State.Teams and State.Teams[player.Name]
+    if roster then return roster end
+    local data = getPlayerData(player)
+    local explicit = data and teamKey(data.Team or data.TeamName)
+    if explicit then return explicit end
+    local attribute = teamKey(player:GetAttribute("Team") or player:GetAttribute("TeamName"))
+    if attribute then return attribute end
+    local role = getRole(player)
+    if role == "Red" or role == "Blue" or role == "Team1" or role == "Team2" then return teamKey(role) end
+    if not player.Neutral and player.Team then return teamKey(player.Team) end
+    return nil
+end
+
+local function isTeamMode()
+    if State.TeamMode then return true end
+    local mode = tostring(getMode()):lower()
+    if mode:find("team", 1, true) or mode:find("duel", 1, true) then return true end
+    return getTeam(LocalPlayer) ~= nil
+end
+
+local function teamRelation(player)
+    local mine, theirs = getTeam(LocalPlayer), getTeam(player)
+    if mine and theirs then return mine == theirs end
+    if State.TeamRosterKnown then
+        if State.TeamMates[player.Name] then return true end
+        if isTeamMode() then return false end
+    end
+    return nil
+end
+
+local function setTeamRoster(roster)
+    if type(roster) ~= "table" then return end
+    local teams = {}
+    for _, name in ipairs({"Team1", "Team2"}) do
+        local members = roster[name]
+        if type(members) == "table" then
+            for key, value in pairs(members) do
+                local playerName = type(key) == "string" and key or type(value) == "string" and value
+                if playerName and Players:FindFirstChild(playerName) then teams[playerName] = name end
+            end
+        end
+    end
+    if next(teams) then
+        State.Teams, State.TeamMode = teams, true
+        State.TeamRosterKnown, State.TeamMates = false, {}
+    end
+end
+
+local function setTeamMates(list)
+    if type(list) ~= "table" then return end
+    local names = {}
+    for key, value in pairs(list) do
+        if type(value) == "string" then names[value] = true
+        elseif typeof(value) == "Instance" and value:IsA("Player") then names[value.Name] = true
+        elseif type(key) == "string" and value == true then names[key] = true end
+    end
+    State.TeamMates, State.TeamRosterKnown = names, true
+end
+
+local function recoverTeams()
+    local cross = PlayerGui:FindFirstChild("CrossPlatform")
+    local duels = cross and cross:FindFirstChild("Duels")
+    local round = duels and duels:FindFirstChild("DuelRound")
+    local container = round and round:FindFirstChild("Container")
+    local display = container and container:FindFirstChild("DuelDisplay")
+    if round and round.Visible and display then
+        local roster = {}
+        for _, name in ipairs({"Team1", "Team2"}) do
+            roster[name] = {}
+            local frame = display:FindFirstChild(name)
+            if frame then
+                for _, row in ipairs(frame:GetChildren()) do
+                    if row:IsA("Frame") and Players:FindFirstChild(row.Name) then roster[name][row.Name] = true end
+                end
+            end
+        end
+        setTeamRoster(roster)
+    elseif isTeamMode() and not State.TeamRosterKnown then
+        local names = {}
+        for _, player in ipairs(Players:GetPlayers()) do
+            local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+            if root and root:FindFirstChild("TeamMate") then names[#names + 1] = player.Name end
+        end
+        if #names > 0 then setTeamMates(names) end
+    end
+end
+
+local allyColor = Color3.fromRGB(55, 190, 255)
+local enemyColor = Color3.fromRGB(255, 85, 80)
+local function playerColor(player, role)
+    if isTeamMode() then
+        local relation = teamRelation(player)
+        if relation == true then return allyColor, "Ally" end
+        if relation == false then return enemyColor, "Enemy" end
+        return Color3.fromRGB(180, 180, 190), "Unknown team"
+    end
+    return RoleColors[role] or Color3.new(1, 1, 1), nil
+end
+
+local showTeammates = GameplayRemotes:FindFirstChild("ShowTeammates")
+if showTeammates then connect(showTeammates.OnClientEvent, setTeamMates) end
+local customGames = ReplicatedStorage.Remotes:FindFirstChild("CustomGames")
+local duelStarted = customGames and customGames:FindFirstChild("DuelStarted")
+if duelStarted then connect(duelStarted.OnClientEvent, setTeamRoster) end
+local roundEnd = GameplayRemotes:FindFirstChild("RoundEndFade")
+if roundEnd then
+    connect(roundEnd.OnClientEvent, function()
+        State.Teams, State.TeamMates = {}, {}
+        State.TeamRosterKnown, State.TeamMode = false, false
+    end)
+end
+recoverTeams()
+
+local function getDisplayRole(player)
+    local role = getRole(player)
+    if role ~= "Innocent" then return role or getTeam(player) end
+    for _, parent in ipairs({player.Character, player:FindFirstChildOfClass("Backpack")}) do
+        if parent then
+            for _, tool in ipairs(parent:GetChildren()) do
+                if tool:IsA("Tool") and tool:HasTag("Weapon_Gun") and tool.Name ~= "FakeGun" then return "Hero" end
+            end
+        end
+    end
+    return role
+end
+
+local function getTools()
+	local knife, gun
+	local function scan(parent)
+		if not parent then
+			return
+		end
+		for _, child in ipairs(parent:GetChildren()) do
+			if child:IsA("Tool") then
+				if child:HasTag("Weapon_Knife") then
+					knife = knife or child
+				elseif child:HasTag("Weapon_Gun") and child.Name ~= "FakeGun" then
+					gun = gun or child
+				end
+			end
+		end
+	end
+	scan(getCharacter())
+	scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+	return knife, gun
+end
+
+local function ensureEquipped(tool)
+	if not tool then
+		return false
+	end
+	local character = getCharacter()
+	if not character then
+		return false
+	end
+	if tool.Parent == character then
+		return true
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return false
+	end
+	humanoid:EquipTool(tool)
+	local started = os.clock()
+	while Running and tool.Parent ~= character and os.clock() - started < 0.5 do
+		task.wait()
+	end
+	return Running and tool.Parent == character and getCharacter() == character
+end
+
+
+local function parseNumber(text, min, max, fallback)
+	local value = tonumber(text)
+	if not value or value ~= value or value == math.huge or value == -math.huge then
+		return fallback
+	end
+	return math.clamp(value, min, max)
+end
+
+local function notify(title, description, kind)
+	if Running and Window then
+		Window:Notify({Title = title, Description = description, Type = kind or "info", Duration = 2})
+	end
+end
+
+local ESP = {}
+ESP.Entries = {}
+
+local highlightFolder
+
+local function getHighlightFolder()
+	if highlightFolder and highlightFolder.Parent == Workspace then
+		return highlightFolder
+	end
+	if highlightFolder then
+		highlightFolder:Destroy()
+	end
+	highlightFolder = Instance.new("Folder")
+	highlightFolder.Name = "MM2Highlights"
+	highlightFolder.Parent = Workspace
+	return highlightFolder
+end
+
+local function clearHighlight(entry)
+	if entry.Highlight then
+		entry.Highlight:Destroy()
+		entry.Highlight = nil
+	end
+end
+
+local function updateHighlight(entry, character, color)
+	if not Config.ESP.Highlights then
+		clearHighlight(entry)
+		return
+	end
+
+	local folder = getHighlightFolder()
+	local highlight = entry.Highlight
+	if not highlight or highlight.Parent ~= folder then
+		clearHighlight(entry)
+		highlight = Instance.new("Highlight")
+		highlight.Name = "MM2Highlight"
+		highlight.FillTransparency = 0.55
+		highlight.OutlineTransparency = 0
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		highlight.Adornee = character
+		highlight.FillColor = color
+		highlight.OutlineColor = color
+		highlight.Enabled = true
+		highlight.Parent = folder
+		entry.Highlight = highlight
+		return
+	end
+
+	if highlight.Adornee ~= character then
+		highlight.Adornee = character
+	end
+	if highlight.FillColor ~= color then
+		highlight.FillColor = color
+	end
+	if highlight.OutlineColor ~= color then
+		highlight.OutlineColor = color
+	end
+	if not highlight.Enabled then
+		highlight.Enabled = true
+	end
+end
+
+local function createEspEntry(player)
+	local entry = {
+		Player = player,
+		Billboard = Instance.new("BillboardGui"),
+		NameLabel = Instance.new("TextLabel"),
+		DistanceLabel = Instance.new("TextLabel"),
+	}
+	entry.Billboard.Name = "MM2Esp"
+	entry.Billboard.Size = UDim2.new(0, 240, 0, 44)
+	entry.Billboard.StudsOffsetWorldSpace = Vector3.new(0, 3.4, 0)
+	entry.Billboard.AlwaysOnTop = true
+	entry.Billboard.MaxDistance = 3000
+	entry.Billboard.Enabled = false
+	entry.Billboard.ResetOnSpawn = false
+	entry.Billboard.Parent = PlayerGui
+
+	entry.NameLabel.BackgroundTransparency = 1
+	entry.NameLabel.Size = UDim2.new(1, 0, 0, 22)
+	entry.NameLabel.Font = Enum.Font.GothamBold
+	entry.NameLabel.TextSize = 14
+	entry.NameLabel.TextStrokeTransparency = 0.2
+	entry.NameLabel.TextColor3 = Color3.new(1, 1, 1)
+	entry.NameLabel.Text = ""
+	entry.NameLabel.Parent = entry.Billboard
+
+	entry.DistanceLabel.BackgroundTransparency = 1
+	entry.DistanceLabel.Size = UDim2.new(1, 0, 0, 18)
+	entry.DistanceLabel.Position = UDim2.new(0, 0, 0, 24)
+	entry.DistanceLabel.Font = Enum.Font.Gotham
+	entry.DistanceLabel.TextSize = 12
+	entry.DistanceLabel.TextStrokeTransparency = 0.3
+	entry.DistanceLabel.TextColor3 = Color3.new(1, 1, 1)
+	entry.DistanceLabel.Text = ""
+	entry.DistanceLabel.Parent = entry.Billboard
+
+	return entry
+end
+
+function ESP.Attach(player)
+	if ESP.Entries[player] then
+		return
+	end
+	ESP.Entries[player] = createEspEntry(player)
+end
+
+function ESP.Detach(player)
+	local entry = ESP.Entries[player]
+	if not entry then
+		return
+	end
+	clearHighlight(entry)
+	entry.Billboard:Destroy()
+	ESP.Entries[player] = nil
+end
+
+function ESP.Clear()
+	for player in pairs(ESP.Entries) do
+		ESP.Detach(player)
+	end
+	if highlightFolder then
+		highlightFolder:Destroy()
+		highlightFolder = nil
+	end
+end
+
+function ESP.WantedRole(role, player)
+	if not Config.ESP.Enabled then
+		return false
+	end
+    if player and isTeamMode() then
+        local relation = teamRelation(player)
+        if relation == true then return Config.ESP.Teammates end
+        if relation == false then return Config.ESP.Opponents end
+    end
+	if role == "Murderer" or HostileRoles[role] then
+		return Config.ESP.Murderer
+	end
+	if LawRoles[role] then
+		return Config.ESP.Sheriff
+	end
+	return Config.ESP.Innocent
+end
+
+function ESP.Update()
+	for player, entry in pairs(ESP.Entries) do
+		if not entry.Billboard.Parent then
+			ESP.Detach(player)
+			ESP.Attach(player)
+			entry = ESP.Entries[player]
+		end
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root then
+			clearHighlight(entry)
+			entry.Billboard.Adornee = nil
+			entry.Billboard.Enabled = false
+			continue
+		end
+
+		local role = getDisplayRole(player)
+		entry.Role = role
+		local wanted = isAlive(player) and role ~= nil and ESP.WantedRole(role, player)
+		if not wanted then
+			clearHighlight(entry)
+			entry.Billboard.Adornee = nil
+			entry.Billboard.Enabled = false
+			continue
+		end
+
+		local color, relation = playerColor(player, role)
+        entry.Color = color
+		updateHighlight(entry, character, color)
+
+		entry.Billboard.Adornee = character:FindFirstChild("Head") or root
+		entry.Billboard.Enabled = Config.ESP.Names or Config.ESP.Distance
+
+		if Config.ESP.Names then
+			entry.NameLabel.Text = player.DisplayName .. " | " .. (relation and relation .. " · " .. role or role)
+			entry.NameLabel.TextColor3 = color
+		else
+			entry.NameLabel.Text = ""
+		end
+
+		if Config.ESP.Distance then
+			local myRoot = getRoot()
+			if myRoot then
+				entry.DistanceLabel.Text = string.format("%d studs", math.floor((root.Position - myRoot.Position).Magnitude))
+			else
+				entry.DistanceLabel.Text = ""
+			end
+		else
+			entry.DistanceLabel.Text = ""
+		end
+	end
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+	if player ~= LocalPlayer then
+		ESP.Attach(player)
+	end
+end
+connect(Players.PlayerAdded, function(player)
+	if player ~= LocalPlayer then
+		ESP.Attach(player)
+	end
+end)
+connect(Players.PlayerRemoving, ESP.Detach)
+
+local Tracers = {}
+Tracers.Entries = {}
+Tracers.Active = false
+
+if Drawing then
+	local function attachTracer(player)
+		if player == LocalPlayer or Tracers.Entries[player] then
+			return
+		end
+		local line
+		local ok = pcall(function()
+			line = Drawing.new("Line")
+			line.Thickness = 1
+			line.Transparency = 0.7
+			line.Visible = false
+		end)
+		if ok and line then
+			Tracers.Entries[player] = line
+		elseif line then
+			pcall(function()
+				line:Remove()
+			end)
+		end
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		attachTracer(player)
+	end
+	connect(Players.PlayerAdded, attachTracer)
+	connect(Players.PlayerRemoving, function(player)
+		local line = Tracers.Entries[player]
+		if line then
+			Tracers.Entries[player] = nil
+			pcall(function()
+				line:Remove()
+			end)
+		end
+	end)
+end
+
+function Tracers.Clear()
+	for player, line in pairs(Tracers.Entries) do
+		pcall(function()
+			line:Remove()
+		end)
+		Tracers.Entries[player] = nil
+	end
+end
+
+function Tracers.Update()
+    if not Config.ESP.Enabled or not Config.ESP.Tracers then
+        if Tracers.Active then
+            for _, line in pairs(Tracers.Entries) do line.Visible = false end
+            Tracers.Active = false
+        end
+        return
+    end
+    Tracers.Active = true
+	local camera = getCamera()
+	local myRoot = getRoot()
+	if not camera or not myRoot then
+		for _, line in pairs(Tracers.Entries) do
+			line.Visible = false
+		end
+		return
+	end
+	local origin = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y)
+	for player, line in pairs(Tracers.Entries) do
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local entry = ESP.Entries[player]
+		local role = entry and entry.Role or getRole(player)
+		local wanted = root and isAlive(player) and role ~= nil and ESP.WantedRole(role, player)
+		if wanted and Config.ESP.Tracers then
+			local point, onScreen = camera:WorldToViewportPoint(root.Position)
+			if onScreen then
+				line.Visible = true
+				line.From = origin
+				line.To = Vector2.new(point.X, point.Y)
+				line.Color = entry and entry.Color or RoleColors[role] or Color3.new(1, 1, 1)
+			else
+				line.Visible = false
+			end
+		else
+			line.Visible = false
+		end
+	end
+end
+
+local Movement = {}
+local flyBodyVelocity = nil
+local speedOriginals = setmetatable({}, {__mode = "k"})
+local jumpOriginals = setmetatable({}, {__mode = "k"})
+local collisionOriginals = setmetatable({}, {__mode = "k"})
+local platformOriginals = setmetatable({}, {__mode = "k"})
+
+local function applySpeed(humanoid)
+	if speedOriginals[humanoid] == nil then
+		speedOriginals[humanoid] = humanoid.WalkSpeed
+	end
+	humanoid.WalkSpeed = Config.Movement.SpeedValue
+end
+
+local function applyJump(humanoid)
+	local original = jumpOriginals[humanoid]
+	if not original then
+		original = {}
+		jumpOriginals[humanoid] = original
+	end
+	if humanoid.UseJumpPower then
+		if original.JumpPower == nil then
+			original.JumpPower = humanoid.JumpPower
+		end
+		humanoid.JumpPower = Config.Movement.JumpValue
+	else
+		if original.JumpHeight == nil then
+			original.JumpHeight = humanoid.JumpHeight
+		end
+		humanoid.JumpHeight = Config.Movement.JumpValue / 7.2
+	end
+end
+
+local function restoreSpeed()
+	for humanoid, original in pairs(speedOriginals) do
+		if humanoid.Parent then
+			humanoid.WalkSpeed = original
+		end
+		speedOriginals[humanoid] = nil
+	end
+end
+
+local function restoreJump()
+	for humanoid, original in pairs(jumpOriginals) do
+		if humanoid.Parent then
+			if original.JumpPower ~= nil then
+				humanoid.JumpPower = original.JumpPower
+			end
+			if original.JumpHeight ~= nil then
+				humanoid.JumpHeight = original.JumpHeight
+			end
+		end
+		jumpOriginals[humanoid] = nil
+	end
+end
+
+local function restoreCollision()
+	for part, original in pairs(collisionOriginals) do
+		if part.Parent then
+			part.CanCollide = original
+		end
+		collisionOriginals[part] = nil
+	end
+end
+
+local function applyPlatformStand(humanoid)
+	if humanoid and platformOriginals[humanoid] == nil then
+		platformOriginals[humanoid] = humanoid.PlatformStand
+	end
+	if humanoid then
+		humanoid.PlatformStand = true
+	end
+end
+
+local function restorePlatformStand()
+	for humanoid, original in pairs(platformOriginals) do
+		if humanoid.Parent then
+			humanoid.PlatformStand = original
+		end
+		platformOriginals[humanoid] = nil
+	end
+end
+local flyKeys = {
+	W = Vector3.new(0, 0, -1),
+	S = Vector3.new(0, 0, 1),
+	A = Vector3.new(-1, 0, 0),
+	D = Vector3.new(1, 0, 0),
+}
+
+function Movement.Apply()
+	local humanoid = getHumanoid()
+	if Config.Movement.SpeedEnabled then
+		if humanoid then
+			applySpeed(humanoid)
+		end
+	else
+		restoreSpeed()
+	end
+	if Config.Movement.JumpEnabled then
+		if humanoid then
+			applyJump(humanoid)
+		end
+	else
+		restoreJump()
+	end
+end
+
+local lastSpeedRequest = 0
+local lastJumpRequest = 0
+
+local function movementHeartbeat()
+	local humanoid = getHumanoid()
+	if not humanoid then
+		return
+	end
+	local now = os.clock()
+	if Config.Movement.SpeedEnabled and math.abs(humanoid.WalkSpeed - Config.Movement.SpeedValue) > 0.05 and now - lastSpeedRequest > 0.2 then
+		lastSpeedRequest = now
+		applySpeed(humanoid)
+	end
+	if Config.Movement.JumpEnabled and now - lastJumpRequest > 0.2 then
+		local current = humanoid.UseJumpPower and humanoid.JumpPower or humanoid.JumpHeight * 7.2
+		if math.abs(current - Config.Movement.JumpValue) > 0.05 then
+			lastJumpRequest = now
+			applyJump(humanoid)
+		end
+	end
+	if Config.Movement.Noclip then
+		local character = getCharacter()
+		if character then
+			for _, part in ipairs(character:GetDescendants()) do
+				if part:IsA("BasePart") and part.CanCollide then
+					if collisionOriginals[part] == nil then
+						collisionOriginals[part] = part.CanCollide
+					end
+					part.CanCollide = false
+				end
+			end
+		end
+	end
+end
+
+local function onJumpRequest()
+	if Config.Movement.InfJump then
+		local humanoid = getHumanoid()
+		if humanoid then
+			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end
+end
+
+local function ensureFlyPart()
+	local root = getRoot()
+	if not root then
+		return
+	end
+	if flyBodyVelocity and flyBodyVelocity.Parent == root then
+		return
+	end
+	if flyBodyVelocity then
+		flyBodyVelocity:Destroy()
+		flyBodyVelocity = nil
+	end
+	flyBodyVelocity = Instance.new("BodyVelocity")
+	flyBodyVelocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+	flyBodyVelocity.Velocity = Vector3.zero
+	flyBodyVelocity.Parent = root
+end
+
+local function removeFlyPart()
+	if flyBodyVelocity then
+		flyBodyVelocity:Destroy()
+		flyBodyVelocity = nil
+	end
+end
+
+local function flyRenderStep()
+	if not Config.Movement.Fly then
+		return
+	end
+	local root = getRoot()
+	local camera = getCamera()
+	if not root then
+		removeFlyPart()
+		restorePlatformStand()
+		return
+	end
+	if not camera then
+		if flyBodyVelocity and flyBodyVelocity.Parent then
+			flyBodyVelocity.Velocity = Vector3.zero
+		end
+		return
+	end
+	ensureFlyPart()
+	if not flyBodyVelocity then
+		return
+	end
+	local humanoid = getHumanoid()
+	if humanoid and platformOriginals[humanoid] == nil then
+		applyPlatformStand(humanoid)
+	end
+	local move = Vector3.zero
+	if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+		move = move + flyKeys.W
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+		move = move + flyKeys.S
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+		move = move + flyKeys.A
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+		move = move + flyKeys.D
+	end
+	local vertical = 0
+	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+		vertical = vertical + 1
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+		vertical = vertical - 1
+	end
+	local worldMove = camera.CFrame:VectorToWorldSpace(move)
+	worldMove = Vector3.new(worldMove.X, 0, worldMove.Z) + Vector3.new(0, vertical, 0)
+	if worldMove.Magnitude > 0.01 then
+		flyBodyVelocity.Velocity = worldMove.Unit * Config.Movement.FlySpeed
+	else
+		flyBodyVelocity.Velocity = Vector3.zero
+	end
+end
+
+local function setFly(enabled)
+	Config.Movement.Fly = enabled
+	if enabled then
+		ensureFlyPart()
+		local root = getRoot()
+		if root and flyBodyVelocity and flyBodyVelocity.Parent == root then
+			applyPlatformStand(getHumanoid())
+		end
+	else
+		removeFlyPart()
+		restorePlatformStand()
+	end
+end
+
+connect(LocalPlayer.CharacterRemoving, function()
+	removeFlyPart()
+	restorePlatformStand()
+	restoreSpeed()
+	restoreJump()
+	restoreCollision()
+	lastSpeedRequest = 0
+	lastJumpRequest = 0
+end)
+
+local function onInputBegan(inputObject, gameProcessed)
+	if gameProcessed then
+		return
+	end
+	if Config.Movement.ClickTp and inputObject.UserInputType == Enum.UserInputType.MouseButton1 and UserInputService:IsKeyDown(Enum.KeyCode.T) then
+		local root = getRoot()
+		local camera = getCamera()
+		if not root or not camera then
+			return
+		end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = {getCharacter()}
+		local mouseLocation = UserInputService:GetMouseLocation()
+		local unitRay = camera:ViewportPointToRay(mouseLocation.X, mouseLocation.Y)
+		local result = Workspace:Raycast(unitRay.Origin, unitRay.Direction * 5000, params)
+		if result then
+			root.CFrame = CFrame.new(result.Position + Vector3.new(0, 3, 0))
+		end
+	end
+end
+
+local Opponents = {
+    Zombie = {Survivor = true},
+    Survivor = {Zombie = true},
+    Freezer = {Runner = true},
+    Runner = {Freezer = true},
+    Red = {Blue = true},
+    Blue = {Red = true},
+    Team1 = {Team2 = true},
+    Team2 = {Team1 = true},
+    Juggernaut = {Gladiator = true},
+    Gladiator = {Juggernaut = true},
+}
+local function identifierMatches(value, player)
+    if typeof(value) == "Instance" then return value == player or value == player.Character end
+    if type(value) == "number" then return value == player.UserId end
+    if type(value) == "string" then
+        return value == player.Name or tonumber(value) == player.UserId
+    end
+    return false
+end
+
+local function allowedTarget(myRole, role, weapon, mode, assigned, teammate)
+    if teammate then return false end
+    if mode == "Assassin" then return assigned == true end
+    local opponents = Opponents[myRole]
+    if opponents then return opponents[role] == true end
+    if myRole == "Murderer" then
+        return role == "Innocent" or role == "Sheriff" or role == "Hero"
+    end
+    if weapon == "Gun" and (myRole == "Sheriff" or myRole == "Hero" or myRole == "Innocent") then
+        return role == "Murderer"
+    end
+    return false
+end
+
+local function assignedTarget()
+    if State.TargetId or State.TargetName then return State.TargetId or State.TargetName end
+    local mine = getPlayerData(LocalPlayer)
+    if mine and mine.Target ~= nil then return mine.Target end
+    local main = PlayerGui:FindFirstChild("MainGUI")
+    local gameUI = main and main:FindFirstChild("Game")
+    local target = gameUI and gameUI:FindFirstChild("Target3")
+    local label = target and target:FindFirstChild("TargetName")
+    if target and target.Visible and label and label:IsA("TextLabel") then return label.Text end
+    return nil
+end
+
+local function isEnemy(player, weapon)
+    if player == LocalPlayer or not isAlive(player) then return false end
+    local relation = teamRelation(player)
+    if relation ~= nil then return relation == false end
+    if isTeamMode() then return false end
+    local myRole, role = getRole(LocalPlayer), getRole(player)
+    if getMode() ~= "Assassin" and (not myRole or not role) then return false end
+    return allowedTarget(myRole, role, weapon, getMode(), identifierMatches(assignedTarget(), player), false)
+end
+
+local function interceptTime(offset, velocity, speed)
+    local a = velocity:Dot(velocity) - speed * speed
+    local b = 2 * offset:Dot(velocity)
+    local c = offset:Dot(offset)
+    if c < 0.000001 then return 0 end
+    if math.abs(a) < 0.000001 then
+        if math.abs(b) < 0.000001 then return nil end
+        local t = -c / b
+        return t >= 0 and t or nil
+    end
+    local discriminant = b * b - 4 * a * c
+    if discriminant < 0 then return nil end
+    local root = math.sqrt(discriminant)
+    local t1, t2 = (-b - root) / (2 * a), (-b + root) / (2 * a)
+    if t1 >= 0 and t2 >= 0 then return math.min(t1, t2) end
+    if t1 >= 0 then return t1 end
+    if t2 >= 0 then return t2 end
+    return nil
+end
+
+local motion = setmetatable({}, {__mode = "k"})
+local function sampleMotion(now)
+    for _, player in ipairs(Players:GetPlayers()) do
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if root and isAlive(player) then
+            local previous = motion[player]
+            local velocity = root.AssemblyLinearVelocity
+            if previous and previous.root == root then
+                local dt = now - previous.t
+                if dt > 0 and dt < 0.5 then
+                    local measured = (root.Position - previous.position) / dt
+                    if measured.Magnitude < 120 then
+                        velocity = previous.velocity:Lerp(measured, math.clamp(dt * 14, 0, 1))
+                    end
+                end
+            end
+            if velocity.Magnitude > 120 then velocity = Vector3.zero end
+            motion[player] = {root = root, t = now, position = root.Position, velocity = velocity}
+        else
+            motion[player] = nil
+        end
+    end
+end
+
+local function clearPath(origin, position, character, ignoreTarget)
+    local ignore = {getCharacter()}
+    if ignoreTarget then ignore[#ignore + 1] = character end
+    for _, item in ipairs(CollectionService:GetTagged("WeaponPassthrough")) do ignore[#ignore + 1] = item end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    for _ = 1, 12 do
+        params.FilterDescendantsInstances = ignore
+        local hit = Workspace:Raycast(origin, position - origin, params)
+        if not hit then return true end
+        if hit.Instance:IsDescendantOf(character) then return true end
+        if hit.Instance.Transparency < 1 then return false end
+        ignore[#ignore + 1] = hit.Instance
+    end
+    return false
+end
+
+local function getOrigin(tool, weapon)
+    local root = getRoot()
+    if not root then return nil end
+    if weapon == "Gun" then
+        local attachment = root:FindFirstChild("GunRaycastAttachment")
+        return attachment and attachment:IsA("Attachment") and attachment.WorldCFrame or nil
+    end
+    local handle = tool:FindFirstChild("Handle")
+    return handle and handle:IsA("BasePart") and handle.CFrame or nil
+end
+
+local function aimAt(player, part, origin, weapon)
+    local sample = motion[player]
+    local velocity = sample and sample.velocity or part.AssemblyLinearVelocity
+    if velocity.Magnitude > 120 then velocity = Vector3.zero end
+    local latency = math.clamp(LocalPlayer:GetNetworkPing(), 0, 0.15)
+    if weapon == "Gun" then return part.Position + velocity * latency end
+    local position = part.Position + velocity * latency
+    local speed = State.KnifeSpeed
+    local flight = interceptTime(position - origin, velocity, speed)
+    if not flight or flight > 3.2 then return nil end
+    return position + velocity * flight
+end
+
+local function chooseTarget(tool, weapon, manual)
+    local origin = getOrigin(tool, weapon)
+    if not origin then return nil end
+    local radius = weapon == "Gun" and Config.Combat.ShootRadius or Config.Combat.ThrowRadius
+    local camera = getCamera()
+    local head = getCharacter() and getCharacter():FindFirstChild("Head")
+    if weapon == "Gun" and head and not clearPath(head.Position, origin.Position, getCharacter()) then return nil end
+    local root = getRoot()
+    if not root then return nil end
+    local best, bestScore
+    local cursor = UserInputService:GetMouseLocation()
+    local mouseLock = LocalPlayer.PlayerScripts:FindFirstChild("MouseLock")
+    local locked = camera and (UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
+        or mouseLock and mouseLock:GetAttribute("Enabled") == true)
+    if locked then cursor = camera.ViewportSize * 0.5 end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if isEnemy(player, weapon) then
+            local character = player.Character
+            local targetRoot = character and character:FindFirstChild("HumanoidRootPart")
+            if targetRoot then
+                local distance = (targetRoot.Position - root.Position).Magnitude
+                if distance <= radius then
+                    local parts = {character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or targetRoot,
+                        targetRoot, character:FindFirstChild("Head")}
+                    for _, part in ipairs(parts) do
+                        local point = aimAt(player, part, origin.Position, weapon)
+                        if point and clearPath(origin.Position, part.Position, character)
+                            and clearPath(origin.Position, point, character, true) then
+                            local score = distance
+                            if manual and camera then
+                                local screen, visible
+                                if locked then screen, visible = camera:WorldToViewportPoint(part.Position)
+                                else screen, visible = camera:WorldToScreenPoint(part.Position) end
+                                if not visible then break end
+                                score = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
+                                if score > Config.Combat.AimRadius then break end
+                            end
+                            if not bestScore or score < bestScore then
+                                bestScore = score
+                                best = {Player = player, Part = part, Position = point, Distance = distance, Origin = origin}
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local attackBusy = false
+local nextAttack = setmetatable({}, {__mode = "k"})
+local function attack(weapon, manual)
+    if attackBusy or not isAlive(LocalPlayer) or UserInputService:GetFocusedTextBox() then return false end
+    local knife, gun = getTools()
+    local tool = weapon == "Gun" and gun or knife
+    if not tool or not tool.Enabled or (nextAttack[tool] or 0) > os.clock() then return false end
+    local character = getCharacter()
+    if weapon == "Knife" and character and character:GetAttribute("Zombie") == true then return false end
+    attackBusy = true
+    local ok, fired = pcall(function()
+        if not ensureEquipped(tool) or not Running or not isAlive(LocalPlayer) then return false end
+        if weapon == "Gun" and not getOrigin(tool, weapon) then
+            local root = getRoot()
+            if root then root:WaitForChild("GunRaycastAttachment", 0.35) end
+        end
+        if not Running or getCharacter() ~= character or tool.Parent ~= character or not tool.Enabled then return false end
+        local target = chooseTarget(tool, weapon, manual)
+        if not target or not isEnemy(target.Player, weapon) then return false end
+        local remote
+        if weapon == "Gun" then remote = tool:FindFirstChild("Shoot")
+        else
+            local events = tool:FindFirstChild("Events")
+            remote = events and events:FindFirstChild("KnifeThrown")
+        end
+        if not remote or not remote:IsA("RemoteEvent") then return false end
+        local now = os.clock()
+        local cooldown = weapon == "Knife" and 2 * (tonumber(tool:GetAttribute("ThrowSpeed")) or 1)
+            or tonumber(tool:GetAttribute("Cooldown")) or 2.8
+        nextAttack[tool] = now + math.max(0.2, cooldown)
+        remote:FireServer(target.Origin, CFrame.new(target.Position))
+        State.LastAttack = {Weapon = weapon, Target = target.Player.Name, Position = target.Position, Time = now}
+        State.Attacks += 1
+        return true
+    end)
+    attackBusy = false
+    if not ok then State.LastError = tostring(fired); State.Errors += 1 end
+    return ok and fired == true
+end
+
+local nextCombat = 0
+local function combatTick(now)
+    if now < nextCombat or attackBusy then return end
+    nextCombat = now + 0.08
+    if Config.Combat.AutoShoot then attack("Gun", false) end
+    if Config.Combat.AutoThrow then attack("Knife", false) end
+end
+
+local dodgeProjectiles = {}
+local dodgePlan, dodgeControls
+local dodgeBinding = "MM2Dodge" .. tostring(LocalPlayer.UserId)
+local nextDodgeScan = 0
+State.DodgeStats = {Scans = 0, Steps = 0, MaxScanMs = 0, Tracked = 0}
+
+local function trackKnife(instance)
+    if not dodgeProjectiles[instance] and State.DodgeStats.Tracked < 128 then
+        dodgeProjectiles[instance] = {}
+        State.DodgeStats.Tracked += 1
+    end
+end
+for _, instance in ipairs(CollectionService:GetTagged("ThrowingKnife")) do trackKnife(instance) end
+connect(CollectionService:GetInstanceAddedSignal("ThrowingKnife"), trackKnife)
+connect(CollectionService:GetInstanceRemovedSignal("ThrowingKnife"), function(instance)
+    if dodgeProjectiles[instance] then
+        dodgeProjectiles[instance] = nil
+        State.DodgeStats.Tracked -= 1
+    end
+end)
+
+local function closestPass(offset, relative, horizon, halfHeight)
+    local low, high = 0, horizon
+    if math.abs(relative.Y) < 0.001 then
+        if math.abs(offset.Y) > halfHeight then return nil end
+    else
+        local a, b = (-halfHeight - offset.Y) / relative.Y, (halfHeight - offset.Y) / relative.Y
+        low, high = math.max(0, math.min(a, b)), math.min(horizon, math.max(a, b))
+        if low > high then return nil end
+    end
+    local speed = relative.X * relative.X + relative.Z * relative.Z
+    local t = speed > 0.001 and math.clamp(-(offset.X * relative.X + offset.Z * relative.Z) / speed, low, high) or low
+    local nearest = offset + relative * t
+    return t, Vector3.new(nearest.X, 0, nearest.Z).Magnitude
+end
+
+local function dodgeClearance(offset, velocity, first, resume, duration, horizon, halfHeight)
+    local _, firstDistance = closestPass(offset, velocity - first, math.min(duration, horizon), halfHeight)
+    local secondDistance
+    if duration < horizon then
+        local nextOffset = offset + (velocity - first) * duration
+        _, secondDistance = closestPass(nextOffset, velocity - resume, horizon - duration, halfHeight)
+    end
+    return math.min(firstDistance or math.huge, secondDistance or math.huge)
+end
+
+local function blendDodge(move, side, amount)
+    local magnitude = math.min(move.Magnitude, 1)
+    if magnitude > 0.05 then
+        local forward = move.Unit
+        local lateral = side - forward * side:Dot(forward)
+        if lateral.Magnitude < 0.05 then return move end
+        return (forward + lateral.Unit * amount * 0.55).Unit * magnitude
+    end
+    return side * amount
+end
+
+local function limitMovement(move)
+    local flat = Vector3.new(move.X, 0, move.Z)
+    return flat.Magnitude > 1 and flat.Unit or flat
+end
+
+local function userMovement(humanoid, root)
+    if not dodgeControls then
+        local module = LocalPlayer.PlayerScripts:FindFirstChild("PlayerModule")
+        if module then
+            local ok, playerModule = pcall(require, module)
+            if ok and type(playerModule.GetControls) == "function" then
+                local ready, value = pcall(playerModule.GetControls, playerModule)
+                if ready then dodgeControls = value end
+            end
+        end
+    end
+    if dodgeControls and type(dodgeControls.GetMoveVector) == "function" then
+        local ok, move = pcall(dodgeControls.GetMoveVector, dodgeControls)
+        if ok and typeof(move) == "Vector3" then
+            local controller = dodgeControls.activeController
+            local relative = true
+            if controller and type(controller.IsMoveVectorCameraRelative) == "function" then
+                local ready, value = pcall(controller.IsMoveVectorCameraRelative, controller)
+                if ready then relative = value end
+            end
+            if not relative then return limitMovement(move) end
+            local camera = getCamera()
+            local frame = camera and camera.CFrame or root.CFrame
+            local forward = Vector3.new(frame.LookVector.X, 0, frame.LookVector.Z)
+            if forward.Magnitude < 0.01 then forward = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z) end
+            local right = Vector3.new(-forward.Z, 0, forward.X).Unit
+            return limitMovement(right * move.X - forward.Unit * move.Z)
+        end
+    end
+    return limitMovement(humanoid.MoveDirection)
+end
+
+local function knifeOwner(instance)
+    local link = instance:FindFirstChild("HandleLink")
+    local handle = link and link:IsA("ObjectValue") and link.Value
+    local parent = handle and handle.Parent
+    while parent do
+        if parent:IsA("Player") then return parent end
+        if parent:IsA("Model") then
+            local player = Players:GetPlayerFromCharacter(parent)
+            if player then return player end
+        end
+        parent = parent.Parent
+    end
+    return nil
+end
+
+local function knifeMotion(instance)
+    local part = instance:FindFirstChild("KnifeVisual") or instance:FindFirstChild("BladePosition")
+    if not part and instance:IsA("BasePart") then part = instance end
+    if not part or not part:IsA("BasePart") then return nil end
+    local direction = instance:GetAttribute("Direction") or part:GetAttribute("Direction")
+    if typeof(direction) ~= "Vector3" then
+        local value = instance:FindFirstChild("ThrowDirection")
+        direction = value and value:IsA("Vector3Value") and value.Value or nil
+    end
+    local speed = tonumber(instance:GetAttribute("ThrowSpeed")) or tonumber(part:GetAttribute("ThrowSpeed")) or 96
+    if typeof(direction) ~= "Vector3" or direction.Magnitude < 0.01 or speed <= 0 then return nil end
+    return part.Position, direction.Unit * math.min(speed, 500)
+end
+
+local function dodgeParams(character, projectile)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character, projectile}
+    params.IgnoreWater = true
+    return params
+end
+
+local function knifePathClear(position, target, character, projectile)
+    local params = dodgeParams(character, projectile)
+    local ignore = {character, projectile}
+    for _, instance in ipairs(CollectionService:GetTagged("WeaponPassthrough")) do ignore[#ignore + 1] = instance end
+    for _ = 1, 10 do
+        params.FilterDescendantsInstances = ignore
+        local hit = Workspace:Raycast(position, target - position, params)
+        if not hit then return true end
+        if hit.Instance.Transparency < 1 then return false end
+        ignore[#ignore + 1] = hit.Instance
+    end
+    return false
+end
+
+local function safeDodge(root, direction, duration, speed, character, projectile)
+    local travel = direction * speed * duration
+    if travel.Magnitude < 0.2 then return false end
+    local params = dodgeParams(character, projectile)
+    params.RespectCanCollide = true
+    params.CollisionGroup = root.CollisionGroup
+    local size = Vector3.new(math.max(1.8, root.Size.X), math.max(2.5, root.Size.Y), math.max(1, root.Size.Z))
+    if Workspace:Blockcast(root.CFrame, size, travel, params) then return false end
+    local down = Vector3.new(0, -9, 0)
+    local start = Workspace:Raycast(root.Position + Vector3.yAxis, down, params)
+    local finish = Workspace:Raycast(root.Position + travel + Vector3.yAxis, down, params)
+    return start ~= nil and finish ~= nil and finish.Normal.Y > 0.5
+        and finish.Position.Y >= start.Position.Y - 1.5
+end
+
+local function findDodge(root, humanoid, move, now)
+    local started = os.clock()
+    local baseVelocity = Vector3.new(move.X * humanoid.WalkSpeed, root.AssemblyLinearVelocity.Y, move.Z * humanoid.WalkSpeed)
+    local halfHeight = math.max(2.7, humanoid.HipHeight + root.Size.Y * 0.5)
+    local radius = math.max(1.55, root.Size.X * 0.5 + 0.65)
+    local best
+    State.DodgeStats.Scans += 1
+    for instance in pairs(dodgeProjectiles) do
+        if not instance.Parent then
+            dodgeProjectiles[instance] = nil
+            State.DodgeStats.Tracked = math.max(0, State.DodgeStats.Tracked - 1)
+        else
+            local position, velocity = knifeMotion(instance)
+            local owner = knifeOwner(instance)
+            if position and owner ~= LocalPlayer and (not owner or teamRelation(owner) ~= true) then
+                local offset, relative = position - root.Position, velocity - baseVelocity
+                if offset.X * relative.X + offset.Z * relative.Z < 0 then
+                    local t, distance = closestPass(offset, relative, 0.65, halfHeight)
+                    if t and t > 0.025 and distance < radius and (not best or t < best.Time)
+                        and knifePathClear(position, root.Position + baseVelocity * t, humanoid.Parent, instance) then
+                        best = {Source = instance, Position = position, Velocity = velocity, Time = t, Distance = distance}
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        local heading = move.Magnitude > 0.05 and move.Unit
+            or Vector3.new(best.Velocity.X, 0, best.Velocity.Z).Unit
+        local side = Vector3.new(-heading.Z, 0, heading.X)
+        local lateralSpeed = humanoid.WalkSpeed * (move.Magnitude > 0.05 and 0.48 or 1)
+        local duration = math.clamp((radius + 0.55 - best.Distance) / math.max(1, lateralSpeed) + 0.04, 0.1, 0.32)
+        local bestClearance, selected = best.Distance + 0.3, nil
+        for _, sign in ipairs({1, -1}) do
+            local lateral = side * sign
+            local direction = blendDodge(move, lateral, 1)
+            local velocity = Vector3.new(direction.X * humanoid.WalkSpeed, baseVelocity.Y, direction.Z * humanoid.WalkSpeed)
+            local delayed = best.Position - root.Position + (best.Velocity - baseVelocity) * 0.04
+            local clearance = dodgeClearance(delayed, best.Velocity, velocity, baseVelocity, duration, 0.65, halfHeight)
+            if clearance > bestClearance and safeDodge(root, direction, duration, humanoid.WalkSpeed, humanoid.Parent, best.Source) then
+                selected, bestClearance = lateral, clearance
+            end
+        end
+        if selected then
+            State.DodgeStats.Steps += 1
+            best.Side, best.Start, best.Finish = selected, now, now + duration
+            dodgePlan = best
+        end
+    end
+    State.DodgeStats.MaxScanMs = math.max(State.DodgeStats.MaxScanMs, (os.clock() - started) * 1000)
+end
+
+local function releaseDodge()
+    if dodgePlan then
+        local humanoid, root = getHumanoid(), getRoot()
+        if humanoid and root and humanoid.Health > 0 then humanoid:Move(userMovement(humanoid, root), false) end
+    end
+    dodgePlan = nil
+end
+
+local function setAutoDodge(enabled)
+    Config.Combat.AutoDodge = enabled == true
+    if not Config.Combat.AutoDodge then releaseDodge() end
+end
+
+local function dodgeStep()
+    if not Config.Combat.AutoDodge or not next(dodgeProjectiles) then releaseDodge(); return end
+    local humanoid, root = getHumanoid(), getRoot()
+    if not Config.Combat.AutoDodge or not isAlive(LocalPlayer) or not humanoid or not root
+        or humanoid.SeatPart or humanoid.PlatformStand or Config.Movement.Fly
+        or UserInputService:GetFocusedTextBox() or humanoid.WalkSpeed < 5 then
+        releaseDodge()
+        return
+    end
+    local now = os.clock()
+    local move = userMovement(humanoid, root)
+    if dodgePlan and (now >= dodgePlan.Finish or not dodgePlan.Source.Parent) then dodgePlan = nil end
+    if not dodgePlan and now >= nextDodgeScan then
+        nextDodgeScan = now + 1 / 30
+        findDodge(root, humanoid, move, now)
+    end
+    if dodgePlan then
+        local ramp = math.min(1, (now - dodgePlan.Start) / 0.025, (dodgePlan.Finish - now) / 0.025)
+        humanoid:Move(blendDodge(move, dodgePlan.Side, math.max(0, ramp)), false)
+    end
+end
+
+RunService:BindToRenderStep(dodgeBinding, Enum.RenderPriority.Input.Value + 1, function()
+    if Running then
+        local ok, err = pcall(dodgeStep)
+        if not ok then State.Errors += 1; State.LastError = tostring(err); releaseDodge() end
+    end
+end)
+
+local function stopDodge()
+    RunService:UnbindFromRenderStep(dodgeBinding)
+    releaseDodge()
+end
+
+local function requestAttack(weapon)
+    if UserInputService:GetFocusedTextBox() then return end
+    State.LastManualWeapon = weapon
+    State.ManualRequests = (State.ManualRequests or 0) + 1
+    task.spawn(attack, weapon, true)
+end
+
+local function getDroppedGunHandle(instance)
+    if not instance or not instance:IsDescendantOf(Workspace) or instance.Name == "FakeGun" then return nil end
+    local ancestor = instance.Parent
+    while ancestor and ancestor ~= Workspace do
+        if ancestor:IsA("Model") and (Players:GetPlayerFromCharacter(ancestor)
+            or ancestor:FindFirstChildOfClass("Humanoid")) then return nil end
+        ancestor = ancestor.Parent
+    end
+    if instance:IsA("Tool") and not instance:HasTag("Weapon_Gun")
+        and instance:GetAttribute("IsGun") ~= true then return nil end
+    if instance:IsA("BasePart") then return instance end
+    local handle = instance:FindFirstChild("Handle", true)
+    if handle and handle:IsA("BasePart") then return handle end
+    if instance:IsA("Model") then return instance.PrimaryPart or instance:FindFirstChildWhichIsA("BasePart", true) end
+    return nil
+end
+
+local GunESP = {Entries = {}, Candidates = setmetatable({}, {__mode = "k"})}
+local gunColor = Color3.fromRGB(255, 214, 64)
+local function trackGun(instance)
+    if instance:HasTag("Weapon_Gun") or instance.Name == "GunDrop" or instance.Name == "DroppedGun" then
+        GunESP.Candidates[instance] = true
+    end
+end
+for _, gun in ipairs(CollectionService:GetTagged("Weapon_Gun")) do trackGun(gun) end
+for _, instance in ipairs(Workspace:GetDescendants()) do
+    if instance.Name == "GunDrop" or instance.Name == "DroppedGun" then trackGun(instance) end
+end
+connect(CollectionService:GetInstanceAddedSignal("Weapon_Gun"), trackGun)
+connect(Workspace.DescendantAdded, function(instance)
+    if instance.Name == "GunDrop" or instance.Name == "DroppedGun" then trackGun(instance) end
+end)
+
+local function removeGunEntry(gun)
+    local entry = GunESP.Entries[gun]
+    if not entry then return end
+    entry.Highlight:Destroy()
+    entry.Billboard:Destroy()
+    entry.Box:Destroy()
+    GunESP.Entries[gun] = nil
+end
+function GunESP.Clear()
+    for gun in pairs(GunESP.Entries) do removeGunEntry(gun) end
+end
+local nextGunScan = 0
+function GunESP.Update(force)
+    local now = os.clock()
+    if not force and now < nextGunScan then return end
+    nextGunScan = now + 0.15
+    if not Config.ESP.Enabled or not Config.ESP.GunHighlight then GunESP.Clear(); return end
+    local root, seen = getRoot(), {}
+    for gun in pairs(GunESP.Candidates) do
+        local handle = getDroppedGunHandle(gun)
+        if handle then
+            seen[gun] = true
+            local entry = GunESP.Entries[gun]
+            if entry and (not entry.Billboard.Parent or not entry.Highlight.Parent or not entry.Box.Parent) then removeGunEntry(gun); entry = nil end
+            if not entry then
+                local highlight = Instance.new("Highlight")
+                highlight.Name = "DroppedGun"
+                highlight.FillColor, highlight.OutlineColor = gunColor, gunColor
+                highlight.FillTransparency, highlight.OutlineTransparency = 0.35, 0
+                highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                highlight.Parent = getHighlightFolder()
+                local billboard = Instance.new("BillboardGui")
+                billboard.Name = "MM2Gun"
+                billboard.Size = UDim2.fromOffset(180, 30)
+                billboard.StudsOffsetWorldSpace = Vector3.new(0, 1.5, 0)
+                billboard.AlwaysOnTop = true
+                billboard.ResetOnSpawn = false
+                billboard.MaxDistance = 3000
+                billboard.Parent = LocalPlayer:WaitForChild("PlayerGui")
+                local label = Instance.new("TextLabel")
+                label.Size = UDim2.fromScale(1, 1)
+                label.BackgroundTransparency = 1
+                label.Font = Enum.Font.GothamBold
+                label.TextSize = 14
+                label.TextStrokeTransparency = 0.15
+                label.TextColor3 = gunColor
+                label.Parent = billboard
+                local box = Instance.new("SelectionBox")
+                box.Name = "GunOutline"
+                box.Color3 = gunColor
+                box.LineThickness = 0.035
+                box.SurfaceTransparency = 1
+                box.Parent = getHighlightFolder()
+                entry = {Highlight = highlight, Billboard = billboard, Label = label, Box = box}
+                GunESP.Entries[gun] = entry
+            end
+            entry.Highlight.Adornee = handle
+            entry.Box.Adornee = handle
+            entry.Billboard.Adornee = handle
+            entry.Label.Text = root and string.format("Gun · %d studs", math.floor((handle.Position - root.Position).Magnitude)) or "Gun"
+        end
+    end
+    for gun in pairs(GunESP.Entries) do if not seen[gun] then removeGunEntry(gun) end end
+end
+local function findGunDrop()
+    local root = getRoot()
+    if not root then return nil end
+    local closest, distance = nil, 25
+    for gun in pairs(GunESP.Candidates) do
+        local handle = getDroppedGunHandle(gun)
+        if handle then
+            local delta = (handle.Position - root.Position).Magnitude
+            if delta < distance then closest, distance = handle, delta end
+        end
+    end
+    return closest
+end
+
+local function autoGrabTick()
+	if not Config.Misc.AutoGrab or not isAlive(LocalPlayer) then
+		return
+	end
+	local myData = getPlayerData(LocalPlayer)
+	if myData and LawRoles[myData.Role or ""] then
+		return
+	end
+	local handle = findGunDrop()
+	local myRoot = getRoot()
+	if handle and myRoot and (handle.Position - myRoot.Position).Magnitude > 4 then
+		myRoot.CFrame = CFrame.new(handle.Position + Vector3.new(0, 2.5, 0))
+	end
+end
+
+local function autoCoinsTick()
+	if not Config.Misc.AutoCoins or not isAlive(LocalPlayer) then
+		return
+	end
+	local myRoot = getRoot()
+	if not myRoot then
+		return
+	end
+	local now = os.clock()
+	if now - State.LastCoinSweep < 0.35 then
+		return
+	end
+	local best = nil
+	local bestDistance = 14
+	for _, coin in ipairs(CollectionService:GetTagged("CoinVisual")) do
+		if coin:IsA("BasePart") and not coin:GetAttribute("Collected") and not coin:GetAttribute("Delete") then
+			local distance = (coin.Position - myRoot.Position).Magnitude
+			if distance <= bestDistance then
+				best = coin
+				bestDistance = distance
+			end
+		end
+	end
+	if best then
+		State.LastCoinSweep = now
+		myRoot.CFrame = CFrame.new(best.Position + Vector3.new(0, 2, 0))
+	end
+end
+
+local function antiTrapTick()
+	if not Config.Misc.AntiTrap then
+		return
+	end
+	local humanoid = getHumanoid()
+	if not humanoid then
+		return
+	end
+	if humanoid.WalkSpeed < 1 then
+		humanoid.WalkSpeed = 16
+	end
+	if humanoid.UseJumpPower and humanoid.JumpPower < 2 then
+		humanoid.JumpPower = 50
+	end
+end
+
+local dataEventRevision = 0
+local refreshRequestId = 0
+local appliedRefreshId = 0
+
+local function refreshPlayerData()
+	if not Running then
+		return false
+	end
+	refreshRequestId = refreshRequestId + 1
+	local requestId = refreshRequestId
+	local eventRevision = dataEventRevision
+	local ok, data = pcall(function()
+		return GameplayRemotes.GetCurrentPlayerData:InvokeServer()
+	end)
+	if not Running or not ok or type(data) ~= "table" then
+		return false
+	end
+	if eventRevision == dataEventRevision and requestId > appliedRefreshId then
+		State.PlayerData = data
+		appliedRefreshId = requestId
+	end
+	return true
+end
+
+local function applyClientPlayerData()
+	dataEventRevision = dataEventRevision + 1
+	local data = CurrentRoundClient.PlayerData
+	State.PlayerData = type(data) == "table" and data or {}
+end
+
+applyClientPlayerData()
+connect(CurrentRoundClient.PlayerDataChanged.Event, applyClientPlayerData)
+
+local refreshThread = task.spawn(function()
+	while Running do
+		task.wait(15)
+		if Running then
+			refreshPlayerData()
+		end
+	end
+end)
+
+connect(GameplayRemotes.RoundStart.OnClientEvent, function()
+    State.GunSeen = false
+end)
+local roleSelect = GameplayRemotes:FindFirstChild("RoleSelect")
+if roleSelect then
+    connect(roleSelect.OnClientEvent, function(_, _, _, _, mode, name, _, _, userId)
+        State.Mode = mode
+        State.TargetName = mode == "Assassin" and name or nil
+        State.TargetId = mode == "Assassin" and userId or nil
+    end)
+end
+local changeTarget = GameplayRemotes:FindFirstChild("ChangeTarget")
+if changeTarget then
+    connect(changeTarget.OnClientEvent, function(name, _, _, userId)
+        State.TargetName, State.TargetId = name, userId
+    end)
+end
+local victory = GameplayRemotes:FindFirstChild("VictoryScreen")
+if victory then
+    connect(victory.OnClientEvent, function() State.TargetName, State.TargetId = nil, nil end)
+end
+
+
+local function gunNotifyTick()
+	if not Window or not Config.Misc.GunNotify or State.GunSeen then
+		return
+	end
+	local myData = getPlayerData(LocalPlayer)
+	if myData and LawRoles[myData.Role or ""] then
+		return
+	end
+	local _, gun = getTools()
+	if gun then
+		State.GunSeen = true
+		notify("Gun", "You are holding a gun.", "success")
+	end
+end
+
+local nextMotion, nextESP, nextTeamRecover = 0, 0, 0
+connect(RunService.Heartbeat, function()
+    local now = os.clock()
+    local gui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if gui then PlayerGui = gui end
+    if now >= nextTeamRecover then
+        nextTeamRecover = now + 1
+        if isTeamMode() and not State.TeamRosterKnown and not (State.Teams and State.Teams[LocalPlayer.Name]) then recoverTeams() end
+    end
+    movementHeartbeat()
+    if now >= nextMotion then sampleMotion(now); nextMotion = now + 0.05 end
+    combatTick(now)
+    autoGrabTick()
+    autoCoinsTick()
+    antiTrapTick()
+    gunNotifyTick()
+    if now >= nextESP then ESP.Update(); GunESP.Update(); nextESP = now + 0.1 end
+end)
+connect(RunService.RenderStepped, Tracers.Update)
+
+connect(UserInputService.JumpRequest, onJumpRequest)
+connect(UserInputService.InputBegan, onInputBegan)
+connect(RunService.RenderStepped, flyRenderStep)
+
+local function buildWindow()
+    Window = Reborn:CreateWindow({Title = "MM2", Size = Vector2.new(540, 370), AutoScale = true, ToggleKey = "Right Shift"})
+    local visuals = Window:Tab("ESP", "eye")
+    local movement = Window:Tab("Movement", "move")
+    local combat = Window:Tab("Combat", "crosshair")
+    local misc = Window:Tab("Misc", "settings")
+    for _, tab in ipairs({visuals, movement, combat, misc}) do tab:SetColumns(2) end
+    local function toggle(section, text, group, key, changed)
+        return section:Toggle({Text = text, Value = group[key], Callback = function(value)
+            group[key] = value == true
+            if changed then changed(value) end
+        end})
+    end
+    local function slider(section, text, group, key, low, high, suffix)
+        return section:Slider({Text = text, Value = group[key], Min = low, Max = high, Step = 1,
+            Suffix = suffix, Callback = function(value) group[key] = value end})
+    end
+    local function input(section, text, key, low, high)
+        return section:Input({Text = text, Value = tostring(Config.Movement[key]),
+            Placeholder = tostring(low) .. " - " .. tostring(high), Callback = function(value)
+                Config.Movement[key] = parseNumber(value, low, high, Config.Movement[key])
+                Movement.Apply()
+            end})
+    end
+    local roles, display = visuals:Section("Players"), visuals:Section("Display")
+    toggle(roles, "Enabled", Config.ESP, "Enabled", function() ESP.Update(); GunESP.Update(true) end)
+    toggle(roles, "Knife roles", Config.ESP, "Murderer")
+    toggle(roles, "Gun roles", Config.ESP, "Sheriff")
+    toggle(roles, "Others", Config.ESP, "Innocent")
+    toggle(display, "Highlights", Config.ESP, "Highlights")
+    toggle(display, "Dropped gun", Config.ESP, "GunHighlight", function() GunESP.Update(true) end)
+    toggle(display, "Names", Config.ESP, "Names")
+    toggle(display, "Distance", Config.ESP, "Distance")
+    toggle(display, "Tracers", Config.ESP, "Tracers")
+    local teams = visuals:Section("Teams")
+    toggle(teams, "Teammates", Config.ESP, "Teammates")
+    toggle(teams, "Opponents", Config.ESP, "Opponents")
+    local move, fly = movement:Section("Movement"), movement:Section("Fly")
+    toggle(move, "Speed", Config.Movement, "SpeedEnabled", Movement.Apply)
+    input(move, "Speed", "SpeedValue", 16, 100)
+    toggle(move, "Jump power", Config.Movement, "JumpEnabled", Movement.Apply)
+    input(move, "Jump power", "JumpValue", 50, 300)
+    toggle(move, "Infinite jump", Config.Movement, "InfJump")
+    toggle(move, "Noclip", Config.Movement, "Noclip", function(value) if not value then restoreCollision() end end)
+    toggle(move, "Click teleport", Config.Movement, "ClickTp")
+    toggle(fly, "Fly", Config.Movement, "Fly", setFly)
+    input(fly, "Fly speed", "FlySpeed", 20, 300)
+    local throwing, shooting = combat:Section("Throw"), combat:Section("Shoot")
+    toggle(throwing, "Auto throw", Config.Combat, "AutoThrow")
+    throwing:Keybind({Text = "Throw", Value = "C", Mode = "Press", Callback = function() requestAttack("Knife") end})
+    slider(throwing, "Range", Config.Combat, "ThrowRadius", 10, 300, " studs")
+    toggle(shooting, "Auto shoot", Config.Combat, "AutoShoot")
+    shooting:Keybind({Text = "Shoot", Value = "G", Mode = "Press", Callback = function() requestAttack("Gun") end})
+    slider(shooting, "Range", Config.Combat, "ShootRadius", 10, 300, " studs")
+    slider(shooting, "Aim radius", Config.Combat, "AimRadius", 80, 800, " px")
+    local defence = combat:Section("Dodge")
+    toggle(defence, "Auto dodge", Config.Combat, "AutoDodge", setAutoDodge)
+    local round, utility = misc:Section("Round"), misc:Section("Utility")
+    toggle(round, "Gun notification", Config.Misc, "GunNotify")
+    toggle(utility, "FPS mode", Config.Misc, "FPSMode", setFPSMode)
+    toggle(utility, "Auto grab gun", Config.Misc, "AutoGrab")
+    toggle(utility, "Auto coins", Config.Misc, "AutoCoins")
+    toggle(utility, "Anti trap", Config.Misc, "AntiTrap")
+    utility:Button({Text = "Refresh", Callback = function() task.spawn(refreshPlayerData) end})
+    utility:Button({Text = "Unload", Callback = function() if Unload then Unload() end end})
+end
+
+Unload = function()
+	if not Running then
+		return
+	end
+    local snapshot = {}
+    for name, group in pairs(Config) do snapshot[name] = table.clone(group) end
+    _G.MM2Config = snapshot
+	Running = false
+	if refreshThread then
+		pcall(task.cancel, refreshThread)
+		refreshThread = nil
+	end
+	for _, connection in ipairs(Connections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	table.clear(Connections)
+	Config.Movement.Fly = false
+	local cleanup = {
+        stopDodge,
+        function() setFPSMode(false) end,
+		GunESP.Clear,
+		ESP.Clear,
+		Tracers.Clear,
+		removeFlyPart,
+		restorePlatformStand,
+		restoreSpeed,
+		restoreJump,
+		restoreCollision,
+		function()
+			Reborn:Unload()
+		end,
+	}
+	for _, action in ipairs(cleanup) do
+		local ok, err = pcall(action)
+		if not ok then
+			warn(err)
+		end
+	end
+	Window = nil
+	_G.MM2 = nil
+end
+
+local ready, uiError = pcall(buildWindow)
+if not ready then
+	Unload()
+	error(uiError, 0)
+end
+
+setFPSMode(Config.Misc.FPSMode)
+
+_G.MM2 = {
+    Unload = Unload,
+    FPSMode = setFPSMode,
+    AutoDodge = setAutoDodge,
+    Config = Config,
+    Refresh = refreshPlayerData,
+    Build = "2.3",
+    State = State,
+    Actions = {
+        Throw = function() return attack("Knife", true) end,
+        Shoot = function() return attack("Gun", true) end,
+    },
+    Helpers = {AllowedTarget = allowedTarget, InterceptTime = interceptTime, ClosestPass = closestPass,
+        BlendDodge = blendDodge, DodgeClearance = dodgeClearance, TeamRelation = teamRelation},
+    Preview = function(weapon)
+        local knife, gun = getTools()
+        local tool = weapon == "Gun" and gun or knife
+        return tool and chooseTarget(tool, weapon, true) or nil
+    end,
+    Diagnostics = function()
+        local players, guns = 0, 0
+        for _, entry in pairs(ESP.Entries) do
+            if entry.Billboard.Enabled then players += 1 end
+        end
+        for _ in pairs(GunESP.Entries) do guns += 1 end
+        return {Players = players, Guns = guns, Errors = State.Errors, LastError = State.LastError,
+            Mode = getMode(), Role = getRole(LocalPlayer), Alive = isAlive(LocalPlayer),
+            Team = getTeam(LocalPlayer), DodgeActive = dodgePlan ~= nil, Dodge = State.DodgeStats}
+    end,
+}
+
+
+
