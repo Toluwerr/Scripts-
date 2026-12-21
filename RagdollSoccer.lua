@@ -1257,9 +1257,9 @@ local Fly = (function()
             local look = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
             if look.Magnitude > 0.001 then orientation.CFrame = CFrame.lookAt(Vector3.zero, look.Unit) end
             if not Input:GetFocusedTextBox() and not GuiService.MenuIsOpen then
-                local x = (if Input:IsKeyDown(Enum.KeyCode.D) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
-                local z = (if Input:IsKeyDown(Enum.KeyCode.W) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
-                local y = (if Input:IsKeyDown(Enum.KeyCode.Space) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.LeftShift) then 1 else 0)
+                local x = (if Input:IsKeyDown(Enum.KeyCode.D) or M.mobileInput and M.mobileInput.D then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.A) or M.mobileInput and M.mobileInput.A then 1 else 0)
+                local z = (if Input:IsKeyDown(Enum.KeyCode.W) or M.mobileInput and M.mobileInput.W then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.S) or M.mobileInput and M.mobileInput.S then 1 else 0)
+                local y = (if Input:IsKeyDown(Enum.KeyCode.Space) or M.mobileInput and M.mobileInput.Space then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.LeftShift) or M.mobileInput and M.mobileInput.LeftShift then 1 else 0)
                 direction = camera.CFrame.RightVector * x + camera.CFrame.LookVector * z + Vector3.yAxis * y
                 if direction.Magnitude > 1 then direction = direction.Unit end
             end
@@ -1272,6 +1272,7 @@ local Fly = (function()
     return M
 end)()
 S.fly = Fly
+Fly.mobileInput = {}
 
 
 local FirstPerson = (function()
@@ -5735,8 +5736,8 @@ local CollisionHook = (function()
         if forward.Magnitude < 0.01 then forward = Vector3.new(0, 0, -1) end
         forward = forward.Unit
         local right = forward:Cross(Vector3.yAxis)
-        local z = (if Input:IsKeyDown(Enum.KeyCode.W) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
-        local x = (if Input:IsKeyDown(Enum.KeyCode.D) then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
+        local z = (if Input:IsKeyDown(Enum.KeyCode.W) or Fly.mobileInput.W then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.S) or Fly.mobileInput.S then 1 else 0)
+        local x = (if Input:IsKeyDown(Enum.KeyCode.D) or Fly.mobileInput.D then 1 else 0) - (if Input:IsKeyDown(Enum.KeyCode.A) or Fly.mobileInput.A then 1 else 0)
         local wish = forward * z + right * x
         return if wish.Magnitude > 1 then wish.Unit else wish
     end
@@ -5813,13 +5814,13 @@ local CollisionHook = (function()
         end
         return false
     end
-    function M.click()
+    function M.click(fromButton)
         if not M.enabled or Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return end
         local camera = workspace.CurrentCamera
         if not camera then return end
         local inset = GuiService:GetGuiInset()
-        local mouse = Input:GetMouseLocation() - inset
-        if pointerBlocked(mouse) then return end
+        local mouse = fromButton == true and camera.ViewportSize / 2 or Input:GetMouseLocation() - inset
+        if fromButton ~= true and pointerBlocked(mouse) then return end
         local ray = camera:ViewportPointToRay(mouse.X, mouse.Y)
         local candidates, models = {}, {}
         for _, other in Players:GetPlayers() do
@@ -6161,6 +6162,55 @@ local function onKeyInput(key, processed)
 end
 S.handleInput = onKeyInput
 life.connect(Input.InputBegan, onKeyInput)
+do
+    local controls = playerTab:Section("Actions")
+    local records = {}
+    local function action(text, callback, mode, enabled)
+        local visible = not enabled or enabled()
+        local control = controls:Keybind({Text = text, Value = "None", Mode = mode or "Press", MobileButton = visible, MobileLabel = text, Callback = callback})
+        records[#records + 1] = {control = control, enabled = enabled, previous = visible}
+        return control
+    end
+    action("Shoot", function() onKeyInput({KeyCode = Enum.KeyCode.F}, false) end, nil, function() return cfg.shooting end)
+    action("Pass", function() onKeyInput({KeyCode = Enum.KeyCode.B}, false) end, nil, function() return cfg.passing end)
+    action("Trick", function()
+        if ShotMove.handleKey then ShotMove.handleKey(nil, Enum.UserInputState.Begin) end
+    end)
+    action("Jump", function() onKeyInput({KeyCode = Enum.KeyCode.Space}, false) end)
+    action("Poke", function()
+        if Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return end
+        S.collisionHook.release("Player action")
+        S.mouseBall.releaseForAction("Player action")
+        Cooldowns.poke()
+    end, nil, function() return cfg.noPokeCooldown end)
+    action("Slide", function()
+        if Input:GetFocusedTextBox() or GuiService.MenuIsOpen then return end
+        S.collisionHook.release("Player action")
+        S.mouseBall.releaseForAction("Player action")
+        Cooldowns.slide()
+    end, nil, function() return cfg.noSlideCooldown end)
+    action("Grab", function() S.collisionHook.click(true) end, nil, function() return cfg.collisionHook end)
+    action("Release", function() S.collisionHook.release() end, nil, function() return cfg.collisionHook end)
+    for _, spec in ipairs({{"Forward","W"},{"Back","S"},{"Left","A"},{"Right","D"},{"Up","Space"},{"Down","LeftShift"}}) do
+        action(spec[1], function(held) Fly.mobileInput[spec[2]] = held and (cfg.fly or cfg.collisionHook) or false end, "Hold", function()
+            return cfg.fly or (cfg.collisionHook and spec[2] ~= "Space" and spec[2] ~= "LeftShift")
+        end)
+    end
+    local elapsed = 0
+    life.connect(Run.Heartbeat, function(dt)
+        elapsed += dt
+        if elapsed < 0.2 then return end
+        elapsed = 0
+        for _, record in ipairs(records) do
+            local enabled = not record.enabled or record.enabled()
+            if enabled ~= record.previous then record.previous = enabled;record.control:SetMobileButton(enabled) end
+        end
+        if not cfg.fly and not cfg.collisionHook then table.clear(Fly.mobileInput) end
+    end)
+    local function resetMobile() table.clear(Fly.mobileInput) end
+    life.connect(Input.WindowFocusReleased, resetMobile)
+    life.connect(player.CharacterRemoving, resetMobile)
+end
 do
     local actions = game:GetService("ContextActionService")
     local actionName = "PoopSoccerTrick"

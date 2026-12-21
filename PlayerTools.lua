@@ -481,7 +481,7 @@ local function getAimCursorDistance(camera, screenPosition, character)
         return closestDistance
 end
 
-local function getPlayerUnderPointer()
+local function getPlayerUnderPointer(fromButton)
         local camera = Workspace.CurrentCamera
         local localRoot = getRoot(LocalPlayer.Character)
 
@@ -490,7 +490,7 @@ local function getPlayerUnderPointer()
         end
 
         local mouseLocation = UserInputService:GetMouseLocation()
-        local screenPosition = Vector2.new(mouseLocation.X, mouseLocation.Y)
+        local screenPosition = fromButton == true and camera.ViewportSize / 2 + game:GetService("GuiService"):GetGuiInset() or Vector2.new(mouseLocation.X, mouseLocation.Y)
         local closestPlayer = nil
         local closestCharacter = nil
         local closestHumanoid = nil
@@ -539,7 +539,7 @@ local function getPlayerUnderPointer()
         return closestPlayer, closestCharacter, closestHumanoid, closestTargetPart
 end
 
-local function beginAimlock()
+local function beginAimlock(fromButton)
         if not running
                 or not AimlockSettings.Enabled
                 or AimlockSettings.Holding then
@@ -549,7 +549,7 @@ local function beginAimlock()
         AimlockSettings.Holding = true
         clearAimTarget()
 
-        local player, character, humanoid, targetPart = getPlayerUnderPointer()
+        local player, character, humanoid, targetPart = getPlayerUnderPointer(fromButton)
 
         if player then
                 AimlockSettings.TargetPlayer = player
@@ -2459,6 +2459,7 @@ local function stopFlyRuntime()
         FlySettings.OriginalPlatformStand = nil
 end
 
+FlySettings.MobileInput = {}
 local function getFlyInput(camera)
         if UserInputService:GetFocusedTextBox() then
                 return Vector3.zero, 0, 0
@@ -2468,28 +2469,28 @@ local function getFlyInput(camera)
         local strafeInput = 0
         local verticalInput = 0
 
-        if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) or FlySettings.MobileInput.W then
                 forwardInput += 1
         end
 
-        if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) or FlySettings.MobileInput.S then
                 forwardInput -= 1
         end
 
-        if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) or FlySettings.MobileInput.D then
                 strafeInput += 1
         end
 
-        if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) or FlySettings.MobileInput.A then
                 strafeInput -= 1
         end
 
-        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) or FlySettings.MobileInput.Space then
                 verticalInput += 1
         end
 
         if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
-                or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then
+                or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) or FlySettings.MobileInput.Down then
                 verticalInput -= 1
         end
 
@@ -3755,7 +3756,7 @@ do
                 )
         end
 
-        local function castForHoldTarget(includeHeld)
+        local function castForHoldTarget(includeHeld,fromButton)
                 local camera = Workspace.CurrentCamera
 
                 if not camera then
@@ -3763,7 +3764,7 @@ do
                 end
 
                 local mouseLocation = UserInputService:GetMouseLocation()
-                local unitRay = camera:ScreenPointToRay(
+                local unitRay = fromButton and camera:ViewportPointToRay(camera.ViewportSize.X / 2,camera.ViewportSize.Y / 2) or camera:ScreenPointToRay(
                         mouseLocation.X,
                         mouseLocation.Y
                 )
@@ -4311,6 +4312,12 @@ do
                 ObjectHoldSettings.PickerRoot = nil
                 ObjectHoldSettings.ClickConsumedAt = 0
                 ObjectHoldSettings.NextPickerRun = 0
+        end
+
+        ObjectHold.grab = function()
+                if not ObjectHoldSettings.Enabled or UserInputService:GetFocusedTextBox() then return end
+                local target = castForHoldTarget(false,true)
+                if target and isHoldableRoot(target) then grabObject(target) end
         end
 
         ObjectHold.release = function()
@@ -6331,6 +6338,53 @@ track(UserInputService.JumpRequest:Connect(function()
                 humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
         end
 end))
+
+do
+    local actions = MovementTab:Section("Actions")
+    local vehicleActions = VehicleMovementTab:Section("Actions")
+    local records = {}
+    local function action(section, text, callback, enabled, mode)
+        local control = section:Keybind({Text = text, Value = "None", Mode = mode or "Press", MobileButton = enabled(), MobileLabel = text, Callback = callback})
+        records[#records + 1] = {control = control, enabled = enabled, previous = enabled()}
+    end
+    local function flying() return FlySettings.Enabled or VehicleFlySettings.Enabled end
+    for _, spec in ipairs({{"Forward","W"},{"Back","S"},{"Left","A"},{"Right","D"},{"Up","Space"},{"Down","Down"}}) do
+        action(actions, spec[1], function(held) FlySettings.MobileInput[spec[2]] = held and flying() or false end, flying, "Hold")
+    end
+    action(actions, "Aim", function(held) if held then beginAimlock(true) else endAimlock() end end, function() return AimlockSettings.Enabled end, "Hold")
+    action(actions, "Grab", function() ObjectHold.grab() end, function() return ObjectHoldSettings.Enabled end)
+    action(actions, "Release", function() ObjectHold.release() end, function() return ObjectHoldSettings.Enabled end)
+    action(actions, "Teleport", function()
+        local camera = Workspace.CurrentCamera
+        if not camera then return end
+        local inset = game:GetService("GuiService"):GetGuiInset()
+        local point = camera.ViewportSize / 2 + inset
+        if canVehicleTeleport() then teleportVehicleToMouse(point) else teleportCharacterToMouse(point) end
+    end, function() return ClickTeleportSettings.Enabled or VehicleTeleportSettings.Enabled end)
+    for _, spec in ipairs({{"Platform up","UpHeld"},{"Platform down","DownHeld"},{"Platform forward","ForwardHeld"}}) do
+        action(actions, spec[1], function(held) PlatformSettings[spec[2]] = held and PlatformSettings.Enabled or false end, function() return PlatformSettings.Enabled end, "Hold")
+    end
+    action(vehicleActions, "Boost", boostVehicleSpeed, function() return VehicleSpeedBoostSettings.Enabled end)
+    action(vehicleActions, "Vehicle jump", jumpVehicle, function() return VehicleJumpSettings.Enabled end)
+    local elapsed = 0
+    track(RunService.Heartbeat:Connect(function(dt)
+        elapsed += dt
+        if elapsed < 0.2 then return end
+        elapsed = 0
+        for _, record in ipairs(records) do
+            local enabled = record.enabled()
+            if enabled ~= record.previous then record.previous = enabled;record.control:SetMobileButton(enabled) end
+        end
+        if not flying() then table.clear(FlySettings.MobileInput) end
+    end))
+    local function reset()
+        table.clear(FlySettings.MobileInput)
+        PlatformSettings.UpHeld,PlatformSettings.DownHeld,PlatformSettings.ForwardHeld = false,false,false
+        endAimlock()
+    end
+    track(UserInputService.WindowFocusReleased:Connect(reset))
+    track(LocalPlayer.CharacterRemoving:Connect(reset))
+end
 
 track(UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
         if PlatformSettings.Enabled

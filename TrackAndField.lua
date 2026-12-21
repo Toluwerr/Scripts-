@@ -105,6 +105,7 @@ local library
 local menuOpening = false
 local heldMouse, heldSpace, mousePoint, releaseAt = false, false, nil, 0
 local manualHeld, heldRunTrigger, triggerReleaseAt = false, false, 0
+local mobileRunHeld = false
 local manualBlockedByUI = false
 local metrics = {clicks = 0, jumps = 0, target = 0, remaining = 0, errors = 0}
 local frameMetrics = {samples = 0, heartbeatHz = 0, averageFrameMs = 0, worstFrameMs = 0, slowFrames = 0}
@@ -174,6 +175,7 @@ end
 local function releaseAll()
     releaseMouse()
     manualHeld = false
+    mobileRunHeld = false
     if heldRunTrigger then
         heldRunTrigger = false
         pcall(function() VIM:SendKeyEvent(false, Enum.KeyCode.ButtonR2, false, game) end)
@@ -235,14 +237,14 @@ end
 local function updateManualHold()
     local down = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     if not down then manualBlockedByUI = false end
-    manualHeld = options.holdRun and down and not manualBlockedByUI
-        and mouseSafe(UIS:GetMouseLocation())
+    manualHeld = options.holdRun and (mobileRunHeld or down and not manualBlockedByUI
+        and mouseSafe(UIS:GetMouseLocation()))
 end
 local function runTap(now, fieldInput)
     if options.holdRun and not manualHeld then return false end
     if not options.holdRun and not fieldInput and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then return tap(now) end
     if heldRunTrigger or heldSpace or now - lastTap < 0.06 then return false end
-    if options.holdRun and not mouseSafe(UIS:GetMouseLocation()) then return false end
+    if options.holdRun and not mobileRunHeld and not mouseSafe(UIS:GetMouseLocation()) then return false end
     heldRunTrigger, triggerReleaseAt = true, now + 0.018
     VIM:SendKeyEvent(true, Enum.KeyCode.ButtonR2, false, game)
     lastTap = now
@@ -719,6 +721,7 @@ local function populateMenu(menuWindow)
     local visualsSection = settings:Section("Visuals")
     local controlsSection = settings:Section("Controls")
     local optionControls = {}
+    local runControl
     local function addOptionToggle(section, text, key)
         local control = section:Toggle({Text = text, Value = options[key], Tooltip = key == "holdRun" and "Hold M1 to accelerate. Release to stop." or nil, Callback = function(value)
             options[key] = value
@@ -730,12 +733,17 @@ local function populateMenu(menuWindow)
             releaseAll()
             nextPlan = 0
             if key == "effects" then setEffectReduction(value) end
+            if runControl then runControl:SetMobileButton(options.holdRun) end
             saveOptions()
         end})
         optionControls[key] = control
     end
     addOptionToggle(running, "Auto run", "run")
     addOptionToggle(running, "Hold to run", "holdRun")
+    runControl = running:Keybind({Text = "Run", Value = "None", Mode = "Hold", MobileButton = options.holdRun, MobileLabel = "Run", Callback = function(held)
+        mobileRunHeld = held and options.holdRun and not blocked()
+        if not held then releaseAll() else updateManualHold() end
+    end})
     addOptionToggle(running, "Stamina pacing", "pacing")
     addOptionToggle(timing, "Start boost", "start")
     addOptionToggle(timing, "Hurdles", "hurdles")
@@ -746,6 +754,7 @@ local function populateMenu(menuWindow)
     addOptionToggle(visualsSection, "Low graphics", "effects")
     addOptionToggle(controlsSection, "Turn alerts", "turnAlerts")
     controlsSection:Button({Text = "Pause / resume (P)", Callback = function() paused = not paused; releaseAll() end})
+    controlsSection:Keybind({Text = "Pause / resume", Value = "None", MobileButton = true, MobileLabel = "Pause", Callback = function() paused = not paused; releaseAll() end})
     controlsSection:Button({Text = "Unload", Callback = api.destroy})
 end
 
@@ -765,7 +774,7 @@ function api.showMenu()
         destroyMenu()
         if not alive then return end
 
-        local source = game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau")
+        local source = game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis))
         if not alive then return end
 
         pendingLibrary = assert(loadstring(source))()

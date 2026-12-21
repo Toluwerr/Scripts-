@@ -1174,6 +1174,8 @@ seekSlider = PlaySection:Slider({
 PlaySection:Keybind({
     Text = "Play / Pause",
     Value = "P",
+    MobileButton = true,
+    MobileLabel = "Play",
     Callback = function(_, _, processed)
         if processed then
             return

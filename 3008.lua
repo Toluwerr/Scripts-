@@ -1096,8 +1096,8 @@ function Scene:under(position)
     return hit and hit.Normal.Y>.9 and hit.Position or nil
 end
 
-function Scene:fromCursor(yaw)
-    local mouse=game:GetService("UserInputService"):GetMouseLocation()
+function Scene:fromCursor(yaw,position)
+    local mouse=position or game:GetService("UserInputService"):GetMouseLocation()
     local ray=workspace.CurrentCamera:ScreenPointToRay(mouse.X,mouse.Y)
     local hit=self:ray(ray.Origin,ray.Direction*1500)
     if not hit or hit.Normal.Y<.8 then return nil end
@@ -1512,7 +1512,7 @@ function app:Unload()
     else finishCleanup() end
 end
 if runtime and type(runtime.onCleanup)=="function" then runtime.onCleanup(function() app:Unload() end) end
-local ok,Reborn=pcall(function() return assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau"),"@Reborn"))() end)
+local ok,Reborn=pcall(function() return assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)),"@Reborn"))() end)
 if not ok then app:Unload();error(Reborn,0) end
 local window=Reborn:CreateWindow({Title="3008",Size=Vector2.new(620,480),AutoScale=true,ToggleKey="K",Parent=player:WaitForChild("PlayerGui")})
 app.window=window
@@ -1703,15 +1703,15 @@ local scriptSection=settings:Section("Script")
 toggle(environment,"Fullbright",config.Visuals,"Fullbright")
 toggle(environment,"No fog",config.Visuals,"NoFog")
 c.time=environment:Paragraph({Text="—"})
-scriptSection:Keybind({Text="Cancel task",Value="F8",Mode="Press",Callback=function()if not Input:GetFocusedTextBox()then app:Cancel()end end})
-scriptSection:Keybind({Text="Return home",Value="H",Mode="Press",Callback=function()if not Input:GetFocusedTextBox()then app:ReturnHome()end end})
+scriptSection:Keybind({Text="Cancel task",Value="F8",Mode="Press",MobileButton=true,MobileLabel="Cancel",Callback=function()if not Input:GetFocusedTextBox()then app:Cancel()end end})
+scriptSection:Keybind({Text="Return home",Value="H",Mode="Press",MobileButton=true,MobileLabel="Home",Callback=function()if not Input:GetFocusedTextBox()then app:ReturnHome()end end})
 scriptSection:Button({Text="Refresh items",Callback=function()task.spawn(function()catalog:scan(function()return app.alive end);if app.alive then app:Manifest()end end)end})
 scriptSection:Button({Text="Unload",Callback=function()app:Unload()end})
 app:Connect(Input.InputBegan,function(input,processed)
     if input.KeyCode==Enum.KeyCode.K and not Input:GetFocusedTextBox() then window:Toggle();return end
     if input.KeyCode==Enum.KeyCode.Escape and app.picking then app.picking=false;app:message("Ready");return end
-    if processed or not app.picking or input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-    local origin=scene:fromCursor(config.Build.Rotation)
+    if processed or not app.picking or (input.UserInputType~=Enum.UserInputType.MouseButton1 and input.UserInputType~=Enum.UserInputType.Touch) then return end
+    local origin=scene:fromCursor(config.Build.Rotation,Vector2.new(input.Position.X,input.Position.Y))
     if origin then app.picking=false;app:SetOrigin(origin)end
 end)
 app:Connect(player.CharacterAdded,function()worker:cancel();app.picking=false;c.autoFood:Set(false)end)

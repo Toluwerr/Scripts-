@@ -25,7 +25,7 @@ local CollectionService = game:GetService("CollectionService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau"))()
+local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
 
 local roundModule: any = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CurrentRoundClient")
 local moduleLoaded, CurrentRoundClient = pcall(require, roundModule)
@@ -925,6 +925,8 @@ local function restorePlatformStand()
 		platformOriginals[humanoid] = nil
 	end
 end
+local mobileFly = {}
+local mobileControls = {}
 local flyKeys = {
 	W = Vector3.new(0, 0, -1),
 	S = Vector3.new(0, 0, 1),
@@ -1045,23 +1047,23 @@ local function flyRenderStep()
 		applyPlatformStand(humanoid)
 	end
 	local move = Vector3.zero
-	if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+	if UserInputService:IsKeyDown(Enum.KeyCode.W) or mobileFly.W then
 		move = move + flyKeys.W
 	end
-	if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+	if UserInputService:IsKeyDown(Enum.KeyCode.S) or mobileFly.S then
 		move = move + flyKeys.S
 	end
-	if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) or mobileFly.A then
 		move = move + flyKeys.A
 	end
-	if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) or mobileFly.D then
 		move = move + flyKeys.D
 	end
 	local vertical = 0
-	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+	if UserInputService:IsKeyDown(Enum.KeyCode.Space) or mobileFly.Space then
 		vertical = vertical + 1
 	end
-	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or mobileFly.LeftControl then
 		vertical = vertical - 1
 	end
 	local worldMove = camera.CFrame:VectorToWorldSpace(move)
@@ -1075,6 +1077,8 @@ end
 
 local function setFly(enabled)
 	Config.Movement.Fly = enabled
+    table.clear(mobileFly)
+    for _, control in ipairs(mobileControls) do control:SetMobileButton(enabled) end
 	if enabled then
 		ensureFlyPart()
 		local root = getRoot()
@@ -1087,7 +1091,9 @@ local function setFly(enabled)
 	end
 end
 
+connect(UserInputService.WindowFocusReleased, function() table.clear(mobileFly) end)
 connect(LocalPlayer.CharacterRemoving, function()
+    table.clear(mobileFly)
 	removeFlyPart()
 	restorePlatformStand()
 	restoreSpeed()
@@ -1097,25 +1103,24 @@ connect(LocalPlayer.CharacterRemoving, function()
 	lastJumpRequest = 0
 end)
 
+local function teleportToPoint(point)
+    if not Config.Movement.ClickTp then return end
+    local root, camera = getRoot(), getCamera()
+    if not root or not camera then return end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {getCharacter()}
+    local unitRay = camera:ViewportPointToRay(point.X, point.Y)
+    local result = Workspace:Raycast(unitRay.Origin, unitRay.Direction * 5000, params)
+    if result then root.CFrame = CFrame.new(result.Position + Vector3.new(0, 3, 0)) end
+end
+
 local function onInputBegan(inputObject, gameProcessed)
 	if gameProcessed then
 		return
 	end
 	if Config.Movement.ClickTp and inputObject.UserInputType == Enum.UserInputType.MouseButton1 and UserInputService:IsKeyDown(Enum.KeyCode.T) then
-		local root = getRoot()
-		local camera = getCamera()
-		if not root or not camera then
-			return
-		end
-		local params = RaycastParams.new()
-		params.FilterType = Enum.RaycastFilterType.Exclude
-		params.FilterDescendantsInstances = {getCharacter()}
-		local mouseLocation = UserInputService:GetMouseLocation()
-		local unitRay = camera:ViewportPointToRay(mouseLocation.X, mouseLocation.Y)
-		local result = Workspace:Raycast(unitRay.Origin, unitRay.Direction * 5000, params)
-		if result then
-			root.CFrame = CFrame.new(result.Position + Vector3.new(0, 3, 0))
-		end
+        teleportToPoint(UserInputService:GetMouseLocation())
 	end
 end
 
@@ -1876,15 +1881,25 @@ local function buildWindow()
     input(move, "Jump power", "JumpValue", 50, 300)
     toggle(move, "Infinite jump", Config.Movement, "InfJump")
     toggle(move, "Noclip", Config.Movement, "Noclip", function(value) if not value then restoreCollision() end end)
-    toggle(move, "Click teleport", Config.Movement, "ClickTp")
+    local teleportControl
+    toggle(move, "Click teleport", Config.Movement, "ClickTp", function(value) if teleportControl then teleportControl:SetMobileButton(value) end end)
+    teleportControl = move:Keybind({Text = "Teleport", Value = "None", MobileButton = Config.Movement.ClickTp, MobileLabel = "TP", Callback = function()
+        local camera = getCamera()
+        if camera then teleportToPoint(camera.ViewportSize / 2) end
+    end})
     toggle(fly, "Fly", Config.Movement, "Fly", setFly)
     input(fly, "Fly speed", "FlySpeed", 20, 300)
+    for _, spec in ipairs({{"Forward","W"},{"Back","S"},{"Left","A"},{"Right","D"},{"Up","Space"},{"Down","LeftControl"}}) do
+        table.insert(mobileControls, fly:Keybind({Text = spec[1], Value = "None", Mode = "Hold", MobileButton = Config.Movement.Fly, MobileLabel = spec[1], Callback = function(held)
+            mobileFly[spec[2]] = held and Config.Movement.Fly or false
+        end}))
+    end
     local throwing, shooting = combat:Section("Throw"), combat:Section("Shoot")
     toggle(throwing, "Auto throw", Config.Combat, "AutoThrow")
-    throwing:Keybind({Text = "Throw", Value = "C", Mode = "Press", Callback = function() requestAttack("Knife") end})
+    throwing:Keybind({Text = "Throw", Value = "C", Mode = "Press", MobileButton = true, MobileLabel = "Throw", Callback = function() requestAttack("Knife") end})
     slider(throwing, "Range", Config.Combat, "ThrowRadius", 10, 300, " studs")
     toggle(shooting, "Auto shoot", Config.Combat, "AutoShoot")
-    shooting:Keybind({Text = "Shoot", Value = "G", Mode = "Press", Callback = function() requestAttack("Gun") end})
+    shooting:Keybind({Text = "Shoot", Value = "G", Mode = "Press", MobileButton = true, MobileLabel = "Shoot", Callback = function() requestAttack("Gun") end})
     slider(shooting, "Range", Config.Combat, "ShootRadius", 10, 300, " studs")
     slider(shooting, "Aim radius", Config.Combat, "AimRadius", 80, 800, " px")
     local defence = combat:Section("Dodge")
