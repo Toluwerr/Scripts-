@@ -72,7 +72,10 @@ local function connect(signal, fn)
 end
 
 local function protected(fn, ...)
-    local ok, result = pcall(fn, ...)
+    local ok, result = xpcall(fn, function(err)
+        State.LastErrorTrace = debug.traceback(tostring(err), 2)
+        return err
+    end, ...)
     if not ok then
         State.Errors += 1
         State.LastError = tostring(result)
