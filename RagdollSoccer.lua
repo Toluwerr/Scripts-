@@ -6013,6 +6013,92 @@ local passingTab = tab("Passing", "send")
 local keeperTab = tab("Keeper", "shield-check")
 local playerTab = tab("Player", "user")
 local visualsTab = tab("Visuals", "eye")
+do
+    (function(owner, profile)
+        local Http = game:GetService("HttpService")
+        local path = "reborn-backgrounds/" .. profile .. ".json"
+        local preferences = {Source = "", Blur = 0, Dim = .2, Opacity = 1}
+        local function bounded(value, fallback, low, high)
+            local number = tonumber(value)
+            if not number or number ~= number or math.abs(number) == math.huge then return fallback end
+            return math.clamp(number, low, high)
+        end
+        if type(readfile) == "function" and type(isfile) == "function" then
+            local ok, stored = pcall(function()
+                if isfile(path) then return Http:JSONDecode(readfile(path)) end
+                return nil
+            end)
+            if ok and type(stored) == "table" then
+                if type(stored.Source) == "string" then preferences.Source = stored.Source end
+                preferences.Blur = bounded(stored.Blur, 0, 0, 10)
+                preferences.Dim = bounded(stored.Dim, .2, 0, .85)
+                preferences.Opacity = bounded(stored.Opacity, 1, 0, 1)
+            end
+        end
+        local function save()
+            if type(writefile) ~= "function" then return end
+            local ok, content = pcall(Http.JSONEncode, Http, preferences)
+            if not ok then return end
+            if type(isfolder) == "function" and type(makefolder) == "function" then
+                pcall(function()
+                    if not isfolder("reborn-backgrounds") then makefolder("reborn-backgrounds") end
+                end)
+            end
+            pcall(writefile, path, content)
+        end
+        local appearance = owner:Tab("Background", "image")
+        appearance:SetColumns(2)
+        local media = appearance:Section("Source")
+        local display = appearance:Section("Display")
+        local errorText = display:Paragraph("")
+        errorText:SetVisible(false)
+        local controller = owner:SetBackground({})
+        local background = media:Background({
+            AllowUserChange = true,
+            Source = preferences.Source,
+            Images = preferences.Source ~= "" and {{Name = "Saved background", Source = preferences.Source}} or {},
+            Blur = preferences.Blur,
+            Dim = preferences.Dim,
+            Opacity = preferences.Opacity,
+            Fit = "Crop",
+            OnError = function(message)
+                errorText:Set(tostring(message))
+                errorText:SetVisible(true)
+            end,
+            Callback = function(source)
+                preferences.Source = type(source) == "string" and source or ""
+                local failure = controller:GetError()
+                errorText:SetVisible(failure ~= nil)
+                if failure then errorText:Set(tostring(failure)) end
+                save()
+            end,
+        })
+        local setBlur = controller.SetBlur
+        function controller:SetBlur(value)
+            local result = setBlur(self, value)
+            local amount = bounded(value, 0, 0, 10)
+            if preferences.Blur ~= amount then preferences.Blur = amount; save() end
+            return result
+        end
+        display:Slider({
+            Text = "Dim", Min = 0, Max = 85, Step = 1, Value = preferences.Dim * 100, Suffix = "%",
+            Callback = function(value)
+                preferences.Dim = bounded(value, 20, 0, 85) / 100
+                background:SetDim(preferences.Dim)
+                save()
+            end,
+        })
+        display:Slider({
+            Text = "Opacity", Min = 0, Max = 100, Step = 1, Value = preferences.Opacity * 100, Suffix = "%",
+            Callback = function(value)
+                preferences.Opacity = bounded(value, 100, 0, 100) / 100
+                background:SetOpacity(preferences.Opacity)
+                save()
+            end,
+        })
+        return background
+    end)(window, "RagdollSoccer")
+end
 local function changed(key, value)
     cfg[key] = value
     if key == "notifications" then Reborn.NotificationsEnabled = value end
