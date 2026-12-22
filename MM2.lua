@@ -97,6 +97,7 @@ local Config = {
 		AutoThrow = false,
         AutoDodge = false,
 		AutoShoot = false,
+        LeadMarker = true,
 		ShootRadius = 120,
 		ThrowRadius = 120,
 		AimRadius = 360,
@@ -1209,7 +1210,77 @@ local motion = setmetatable({}, {__mode = "k"})
 local function validVelocity(value)
     if typeof(value) ~= "Vector3" then return Vector3.zero end
     local magnitude = value.Magnitude
-    return magnitude == magnitude and magnitude <= 120 and value or Vector3.zero
+    return magnitude == magnitude and magnitude <= 300 and value or Vector3.zero
+end
+
+local function estimateMotion(previous, position, reported, now, grounded)
+    reported = validVelocity(reported)
+    local dt = previous and now - previous.t or 0
+    local velocity, measured, acceleration = reported, reported, Vector3.zero
+    local reset = not previous or dt <= 0 or dt > .3
+        or (position - previous.position).Magnitude > math.max(10, dt * 180)
+    if not reset then
+        local raw = (position - previous.position) / dt
+        if reported.Magnitude > 1 and (raw - reported).Magnitude > 40 then raw = reported end
+        measured = previous.measured:Lerp(raw, 1 - math.exp(-24 * dt))
+        local changed = (reported - previous.reported).Magnitude > 8
+        local stopped = reported.Magnitude < .5 and previous.reported.Magnitude > 3
+        if stopped then velocity = Vector3.zero
+        elseif changed then velocity = reported
+        elseif reported.Magnitude < .1 then velocity, measured = raw, raw
+        else velocity = reported:Lerp(measured, .18) end
+        if not changed and not stopped and reported.Magnitude >= .1 then velocity = previous.velocity:Lerp(velocity, 1 - math.exp(-36 * dt)) end
+        if stopped then measured = Vector3.zero end
+        local delta = (velocity - previous.velocity) * Vector3.new(1, 0, 1) / dt
+        if delta.Magnitude > 60 then delta = delta.Unit * 60 end
+        if not stopped and delta:Dot(previous.acceleration) > 0 then
+            acceleration = previous.acceleration:Lerp(delta, 1 - math.exp(-18 * dt))
+        end
+        if previous.acceleration.Magnitude < .1 and delta.Magnitude > .1 and not stopped then acceleration = delta * .25 end
+    end
+    if grounded then velocity = Vector3.new(velocity.X, 0, velocity.Z) end
+    return {t = now, position = position, reported = reported, velocity = validVelocity(velocity),
+        measured = validVelocity(measured), acceleration = acceleration, grounded = grounded,
+        groundY = not reset and previous.groundY or nil, groundAt = not reset and previous.groundAt or 0}
+end
+
+local function predictPosition(position, velocity, acceleration, airborne, gravity, floorY, time)
+    local bend = math.min(time, .12)
+    local horizontal = position + velocity * Vector3.new(1, 0, 1) * time + acceleration * (.5 * bend * bend)
+    local y = airborne and position.Y + velocity.Y * time - .5 * gravity * time * time or position.Y
+    if airborne and floorY then y = math.max(floorY, y) end
+    return Vector3.new(horizontal.X, y, horizontal.Z)
+end
+
+local function knifeIntercept(origin, position, velocity, acceleration, airborne, gravity, floorY, speed, latency)
+    if type(speed) ~= "number" or speed ~= speed or speed <= 0 or speed == math.huge then return nil end
+    local initial = position + velocity * latency
+    local time = interceptTime(initial - origin, velocity, speed) or (position - origin).Magnitude / speed
+    local point
+    for _ = 1, 8 do
+        if time > 3.2 then break end
+        point = predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time)
+        local nextTime = (point - origin).Magnitude / speed
+        if math.abs(nextTime - time) < .00005 then return point, nextTime end
+        time = nextTime
+    end
+    local low, high = 0, 3.2
+    local endPoint = predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + high)
+    if (endPoint - origin).Magnitude > speed * high then return nil end
+    for _ = 1, 20 do
+        time = (low + high) * .5
+        point = predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time)
+        if (point - origin).Magnitude > speed * time then low = time else high = time end
+    end
+    time = (low + high) * .5
+    return predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time), time
+end
+
+local function smoothLead(position, velocity, goal, dt, rate)
+    local offset = position - goal
+    local term = (velocity + offset * rate) * dt
+    local decay = math.exp(-rate * dt)
+    return goal + (offset + term) * decay, (velocity - term * rate) * decay
 end
 
 local function sampleMotion(now)
@@ -1219,22 +1290,16 @@ local function sampleMotion(now)
         if root and isAlive(player) then
             local previous = motion[player]
             local reported = validVelocity(root.AssemblyLinearVelocity)
-            local velocity = reported
-            if previous and previous.root == root then
-                local dt = now - previous.t
-                if dt > 0 and dt < 0.35 then
-                    local measured = (root.Position - previous.position) / dt
-                    if measured.Magnitude < 120 then
-                        local changed = (reported - previous.reported).Magnitude > 8
-                        if changed then velocity = reported
-                        else
-                            local estimate = reported.Magnitude > 0.05 and reported:Lerp(measured, 0.2) or measured
-                            velocity = previous.velocity:Lerp(estimate, math.clamp(dt * 24, 0, 1))
-                        end
-                    end
-                end
+            if previous and previous.root ~= root then previous = nil end
+            if not previous or now - previous.t >= 1 / 120 then
+                local humanoid = character.FindFirstChildOfClass and character:FindFirstChildOfClass("Humanoid")
+                local grounded = humanoid and humanoid.FloorMaterial ~= Enum.Material.Air and math.abs(reported.Y) < 8
+                    and humanoid:GetState() ~= Enum.HumanoidStateType.Jumping or not humanoid and math.abs(reported.Y) < 3
+                local sample = estimateMotion(previous, root.Position, reported, now, grounded)
+                sample.root = root
+                if grounded then sample.groundY = root.Position.Y; sample.groundAt = now end
+                motion[player] = sample
             end
-            motion[player] = {root = root, t = now, position = root.Position, velocity = validVelocity(velocity), reported = reported}
         else motion[player] = nil end
     end
 end
@@ -1247,6 +1312,25 @@ local function targetVelocity(player, part)
     if (reported - sample.reported).Magnitude > 8 then return reported end
     if reported.Magnitude > 0.05 then return sample.velocity:Lerp(reported, 0.6) end
     return sample.velocity
+end
+
+local function targetGround(player, root, sample, position)
+    local character = player.Character
+    local humanoid = character and character.FindFirstChildOfClass and character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return sample.groundY end
+    local leg = character:FindFirstChild("Left Leg")
+    local height = root.Size.Y * .5 + humanoid.HipHeight + (leg and leg:IsA("BasePart") and leg.Size.Y or 0)
+    local ignore = {}
+    for _, active in ipairs(Players:GetPlayers()) do if active.Character then ignore[#ignore + 1] = active.Character end end
+    for _, item in ipairs(CollectionService:GetTagged("WeaponPassthrough")) do ignore[#ignore + 1] = item end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = ignore
+    local start = Vector3.new(position.X, root.Position.Y + 3, position.Z)
+    local hit = Workspace:Raycast(start, Vector3.new(0, -120, 0), params)
+    sample.groundY = hit and hit.Position.Y + height or nil
+    sample.groundAt = os.clock()
+    return sample.groundY
 end
 
 local function observeKnifeSpeed(model)
@@ -1287,18 +1371,35 @@ local function getOrigin(tool, weapon)
     return handle and handle:IsA("BasePart") and handle.CFrame or nil
 end
 
-local function aimAt(player, part, origin, weapon)
+local function aimAt(player, part, origin, weapon, release)
     local velocity = targetVelocity(player, part)
-    local latency = math.clamp(LocalPlayer:GetNetworkPing(), 0, 0.15)
-    if weapon == "Gun" then return part.Position + velocity * latency end
-    local position = part.Position + velocity * latency
-    local speed = State.KnifeSpeed
-    local flight = interceptTime(position - origin, velocity, speed)
-    if not flight or flight > 3.2 then return nil end
-    return position + velocity * flight
+    local ping = LocalPlayer:GetNetworkPing()
+    local latency = type(ping) == "number" and ping == ping and math.clamp(ping, 0, .15) or 0
+    local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+    local sample = motion[player]
+    if not sample or sample.root ~= root or os.clock() - sample.t > .2 then
+        sample = estimateMotion(nil, root.Position, velocity, os.clock(), math.abs(velocity.Y) < 3)
+        sample.root = root
+        motion[player] = sample
+    end
+    local acceleration = sample.acceleration
+    if (validVelocity(root.AssemblyLinearVelocity) - sample.reported).Magnitude > 8 then acceleration = Vector3.zero end
+    local airborne = not sample.grounded or math.abs(velocity.Y) > 8
+    local floorY = sample.groundY and sample.groundY + part.Position.Y - root.Position.Y
+    if release or airborne and (not floorY or os.clock() - sample.groundAt > .12) then
+        local horizon = latency + (weapon == "Knife" and (part.Position - origin).Magnitude / State.KnifeSpeed or 0)
+        local guess = part.Position + velocity * Vector3.new(1, 0, 1) * horizon
+        local ground = targetGround(player, root, sample, guess)
+        floorY = ground and ground + part.Position.Y - root.Position.Y
+    end
+    if floorY and floorY < part.Position.Y - .8 then airborne = true end
+    local gravity = tonumber(Workspace.Gravity) or 196.2
+    if weapon == "Gun" then return predictPosition(part.Position, velocity, acceleration, airborne, gravity, floorY, latency) end
+    return knifeIntercept(origin, part.Position, velocity, acceleration, airborne, gravity, floorY, State.KnifeSpeed, latency)
 end
 
-local function chooseTarget(tool, weapon, manual)
+local function chooseTarget(tool, weapon, manual, release)
     local origin = getOrigin(tool, weapon)
     if not origin then return nil end
     local radius = weapon == "Gun" and Config.Combat.ShootRadius or Config.Combat.ThrowRadius
@@ -1323,7 +1424,7 @@ local function chooseTarget(tool, weapon, manual)
                     local parts = {character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or targetRoot,
                         targetRoot, character:FindFirstChild("Head")}
                     for _, part in ipairs(parts) do
-                        local point = aimAt(player, part, origin.Position, weapon)
+                        local point = aimAt(player, part, origin.Position, weapon, release)
                         if point and clearPath(origin.Position, part.Position, character)
                             and clearPath(origin.Position, point, character, true) then
                             local score = distance
@@ -1366,7 +1467,8 @@ local function attack(weapon, manual)
             if root then root:WaitForChild("GunRaycastAttachment", 0.35) end
         end
         if not Running or getCharacter() ~= character or tool.Parent ~= character or not tool.Enabled then return false end
-        local target = chooseTarget(tool, weapon, manual)
+        sampleMotion(os.clock())
+        local target = chooseTarget(tool, weapon, manual, true)
         if not target or not isEnemy(target.Player, weapon) then return false end
         local remote
         if weapon == "Gun" then remote = tool:FindFirstChild("Shoot")
@@ -1395,6 +1497,122 @@ local function combatTick(now)
     nextCombat = now + 0.08
     if Config.Combat.AutoShoot then attack("Gun", false) end
     if Config.Combat.AutoThrow then attack("Knife", false) end
+end
+
+local leadMarkers = {}
+local leadBinding = "MM2Lead" .. tostring(LocalPlayer.UserId)
+State.LeadPreview = {}
+
+local function markerVisible(marker, value)
+    for _, object in ipairs(marker.objects) do object.Visible = value end
+end
+
+local function makeLeadMarker(weapon)
+    local marker = {nextSelect = 0, seen = 0, velocity = Vector3.zero, objects = {}}
+    local color = weapon == "Gun" and Color3.fromRGB(95, 196, 255) or Color3.fromRGB(255, 187, 81)
+    local function object(kind)
+        local item = Drawing.new(kind)
+        item.Visible = false
+        item.Transparency = 1
+        marker.objects[#marker.objects + 1] = item
+        return item
+    end
+    marker.outline = object("Circle")
+    marker.outline.Radius = 7
+    marker.outline.Thickness = 4
+    marker.outline.Color = Color3.new(0, 0, 0)
+    marker.outline.Filled = false
+    marker.ring = object("Circle")
+    marker.ring.Radius = 7
+    marker.ring.Thickness = 1.8
+    marker.ring.Color = color
+    marker.ring.Filled = false
+    marker.dot = object("Circle")
+    marker.dot.Radius = 2
+    marker.dot.Filled = true
+    marker.dot.Color = color
+    marker.line = object("Line")
+    marker.line.Thickness = 1
+    marker.line.Color = color
+    marker.label = object("Text")
+    marker.label.Size = 13
+    marker.label.Center = true
+    marker.label.Outline = true
+    marker.label.Color = color
+    return marker
+end
+
+local function clearLeadMarkers()
+    for _, marker in pairs(leadMarkers) do
+        for _, object in ipairs(marker.objects) do pcall(function() object:Remove() end) end
+    end
+    table.clear(leadMarkers)
+    table.clear(State.LeadPreview)
+end
+
+local function updateLeadMarkers(dt)
+    local camera = getCamera()
+    if not Config.Combat.LeadMarker or not camera or not isAlive(LocalPlayer) or UserInputService:GetFocusedTextBox() then
+        for _, marker in pairs(leadMarkers) do markerVisible(marker, false); marker.position = nil; marker.velocity = Vector3.zero end
+        table.clear(State.LeadPreview)
+        return
+    end
+    local knife, gun = getTools()
+    local now = os.clock()
+    for _, weapon in ipairs({"Knife", "Gun"}) do
+        local tool = weapon == "Gun" and gun or knife
+        local marker = leadMarkers[weapon]
+        local origin = tool and getOrigin(tool, weapon)
+        if origin then
+            if not marker then marker = makeLeadMarker(weapon); leadMarkers[weapon] = marker end
+            local manual = weapon == "Gun" and not Config.Combat.AutoShoot or weapon == "Knife" and not Config.Combat.AutoThrow
+            if marker.tool ~= tool or marker.manual ~= manual or now >= marker.nextSelect
+                or marker.target and not isEnemy(marker.target.Player, weapon) then
+                marker.tool, marker.manual = tool, manual
+                marker.target = chooseTarget(tool, weapon, manual)
+                marker.nextSelect = now + .05
+            end
+            local target = marker.target
+            local point = target and target.Part.Parent and isEnemy(target.Player, weapon)
+                and aimAt(target.Player, target.Part, origin.Position, weapon)
+            if point then
+                marker.seen = now
+                marker.position = marker.position or point
+                marker.position, marker.velocity = smoothLead(marker.position, marker.velocity, point, math.clamp(dt, 0, .25), 45)
+                local screen, visible = camera:WorldToViewportPoint(marker.position)
+                markerVisible(marker, visible)
+                if visible then
+                    local position = Vector2.new(screen.X, screen.Y)
+                    marker.outline.Position = position
+                    marker.ring.Position = position
+                    marker.dot.Position = position
+                    marker.label.Position = position + Vector2.new(0, 13)
+                    marker.label.Text = weapon .. " | " .. (target.Player.DisplayName or target.Player.Name)
+                    local body, bodyVisible = camera:WorldToViewportPoint(target.Part.Position)
+                    local bodyPosition = Vector2.new(body.X, body.Y)
+                    marker.line.From, marker.line.To = bodyPosition, position
+                    marker.line.Visible = bodyVisible and (bodyPosition - position).Magnitude > 9
+                    for _, item in ipairs(marker.objects) do item.Transparency = 1 end
+                end
+                State.LeadPreview[weapon] = {Target = target.Player.Name, Position = point}
+            else
+                local age = now - marker.seen
+                if age >= .1 then markerVisible(marker, false); marker.position = nil; marker.velocity = Vector3.zero
+                else for _, object in ipairs(marker.objects) do object.Transparency = math.clamp(1 - age / .1, 0, 1) end end
+                State.LeadPreview[weapon] = nil
+            end
+        elseif marker then
+            markerVisible(marker, false)
+            marker.position, marker.target = nil, nil
+            marker.velocity = Vector3.zero
+            State.LeadPreview[weapon] = nil
+        end
+    end
+end
+
+local function stopLeadMarkers()
+    RunService:UnbindFromRenderStep(leadBinding)
+    clearLeadMarkers()
 end
 
 local dodgeProjectiles = {}
@@ -1897,7 +2115,10 @@ connect(RunService.Heartbeat, function()
         recoverTeams()
     end
     movementHeartbeat()
-    if now >= nextMotion then sampleMotion(now); nextMotion = now + 0.05 end
+    if now >= nextMotion and (Config.Combat.LeadMarker or Config.Combat.AutoThrow or Config.Combat.AutoShoot) then
+        sampleMotion(now)
+        nextMotion = now + 1 / 120
+    end
     combatTick(now)
     antiTrapTick()
     if now >= nextESP then ESP.Update(); GunESP.Update(); nextESP = now + 0.1 end
@@ -1907,6 +2128,11 @@ connect(RunService.RenderStepped, Tracers.Update)
 connect(UserInputService.JumpRequest, onJumpRequest)
 connect(UserInputService.InputBegan, onInputBegan)
 connect(RunService.RenderStepped, flyRenderStep)
+RunService:BindToRenderStep(leadBinding, Enum.RenderPriority.Camera.Value + 3, function(dt)
+    if not Running then return end
+    local ok, err = pcall(updateLeadMarkers, dt)
+    if not ok then State.Errors += 1; State.LastError = tostring(err) end
+end)
 
 local autoFireControls = {}
 local function notifyAutomatic(weapon, enabled)
@@ -1993,6 +2219,8 @@ local function buildWindow()
     slider(shooting, "Aim radius", Config.Combat, "AimRadius", 80, 800, " px")
     local defence = combat:Section("Dodge")
     toggle(defence, "Auto dodge", Config.Combat, "AutoDodge", setAutoDodge)
+    local prediction = combat:Section("Aim")
+    toggle(prediction, "Lead marker", Config.Combat, "LeadMarker")
     local utility, scriptControls = misc:Section("Utility"), misc:Section("Script")
     toggle(utility, "FPS mode", Config.Misc, "FPSMode", setFPSMode)
     toggle(utility, "Anti trap", Config.Misc, "AntiTrap")
@@ -2020,6 +2248,7 @@ Unload = function()
 	table.clear(Connections)
 	Config.Movement.Fly = false
 	local cleanup = {
+        stopLeadMarkers,
         stopDodge,
         function() setFPSMode(false) end,
 		GunESP.Clear,
@@ -2059,7 +2288,7 @@ _G.MM2 = {
     AutoDodge = setAutoDodge,
     Config = Config,
     Refresh = refreshPlayerData,
-    Build = "2.7",
+    Build = "2.8",
     State = State,
     Actions = {
         ToggleAutoShoot = function() return toggleAutomatic("Gun") end,
@@ -2068,6 +2297,7 @@ _G.MM2 = {
         Shoot = function() return attack("Gun", true) end,
     },
     Helpers = {AllowedTarget = allowedTarget, InterceptTime = interceptTime, ClosestPass = closestPass,
+        EstimateMotion = estimateMotion, PredictPosition = predictPosition, KnifeIntercept = knifeIntercept, SmoothLead = smoothLead,
         BlendDodge = blendDodge, DodgeClearance = dodgeClearance, TeamRelation = teamRelation,
         GetMode = getMode, GetTeam = getTeam, IsEnemy = isEnemy, PlayerColor = playerColor},
     Preview = function(weapon)
