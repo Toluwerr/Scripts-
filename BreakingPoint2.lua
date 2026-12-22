@@ -19,7 +19,7 @@ assert(Library.Loaded, "Game is still loading")
 
 local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
 local Config = {
-    AutoThrow = true, Lead = true, Radius = 150,
+    AutoThrow = true, AutoShoot = true, Lead = true, Radius = 150,
     Highlights = true, Names = true, ThreatsOnly = false,
     TurnAlerts = true, KnifeWarnings = true, ArenaLight = false,
     FPS = false, AutoRewards = false,
@@ -36,6 +36,7 @@ local State = {
     Busy = false, RewardBusy = false, LastAction = 0, LastWarning = 0, RewardRetry = 0,
     ThrowBusy = false, ThrowAfter = 0, Throws = 0, ThrowTarget = "", ShotId = nil, ShotUntil = 0,
     HitRequests = 0, LastHit = "",
+    GunShots = 0, GunAccepted = 0, GunTarget = "",
     Errors = 0, LastError = "", Samples = 0, MaxScanMs = 0,
 }
 local Running = true
@@ -451,6 +452,48 @@ local function autoThrowStep()
     end)
 end
 
+local function shootGun(target, shield)
+    if not Running or State.Busy or not State.Gun or not living(LocalPlayer)
+        or not usableTarget(target, false) or os.clock() - State.LastAction < 1 then return false end
+    if mode() == "Gunslinger" and not gunHolder(target) then return false end
+    State.LastAction = os.clock()
+    State.Busy = true
+    State.Gun = mode() == "Last Shot"
+    State.GunShots += 1
+    State.GunTarget = target.Name
+    task.spawn(function()
+        local ok, accepted = protected(Library.network.get, "gun kill", target, shield == true)
+        if ok and accepted then State.GunAccepted += 1 end
+        State.Busy = false
+    end)
+    return true
+end
+
+local function nearestGunTarget()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+    local nearest, distance = nil, math.huge
+    for _, player in ipairs(ActivePlayers) do
+        if usableTarget(player, false) and gunHolder(player)
+            and not Library.ignore:FindFirstChild("e" .. tostring(player.UserId)) then
+            local targetRoot = player.Character:FindFirstChild("HumanoidRootPart")
+            local gap = (targetRoot.Position - root.Position).Magnitude
+            if gap < distance then nearest, distance = player, gap end
+        end
+    end
+    return nearest
+end
+
+local function autoShootStep()
+    if not Running or not Config.AutoShoot or mode() ~= "Gunslinger" or not State.Gun
+        or State.Busy or State.Potato or State.Goose or UIS:GetFocusedTextBox()
+        or UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or not living(LocalPlayer)
+        or os.clock() - State.LastAction < 1 then return end
+    local target = nearestGunTarget()
+    if target then shootGun(target, false) end
+end
+
 local function quickAction()
     if not Running or State.Busy or UIS:GetFocusedTextBox() or not living(LocalPlayer) then return end
     if not State.Gun and not State.Potato and not State.Goose then return end
@@ -464,6 +507,7 @@ local function quickAction()
         if not part or not part.Parent or part.Parent:GetAttribute("xen") then return end
         shield = true
     end
+    if not State.Potato and not State.Goose then shootGun(target, shield); return end
     State.LastAction = os.clock()
     State.Busy = true
     if State.Potato then
@@ -474,12 +518,6 @@ local function quickAction()
         State.Goose = false
         protected(Library.network.send, "goose", target)
         State.Busy = false
-    else
-        State.Gun = mode() == "Last Shot"
-        task.spawn(function()
-            protected(Library.network.get, "gun kill", target, shield)
-            State.Busy = false
-        end)
     end
 end
 
@@ -673,7 +711,9 @@ local function observe(name, packet)
     if name == "gun give" then
         local fresh = not State.Gun
         State.Gun = true
-        if fresh and Config.TurnAlerts then notify("Your gun turn", "E uses the player nearest your cursor") end
+        if fresh and Config.TurnAlerts then
+            notify("Your gun turn", Config.AutoShoot and mode() == "Gunslinger" and "Auto shoot ready" or "E uses the player nearest your cursor")
+        end
     elseif name == "disable point" or name == "nopoint" then State.Gun = false
     elseif name == "givepotato" then
         if not State.Potato and Config.TurnAlerts then notify("You have the potato", "E passes it to the player nearest your cursor") end
@@ -773,6 +813,7 @@ local Aim = Combat:Section("Knife")
 toggle(Aim, "Auto throw", "AutoThrow")
 toggle(Aim, "Lead marker", "Lead")
 local Turn = Combat:Section("Your turn")
+toggle(Turn, "Auto shoot", "AutoShoot"):SetTooltip("Gunslinger")
 toggle(Turn, "Turn alerts", "TurnAlerts")
 toggle(Turn, "Knife warning", "KnifeWarnings")
 Turn:Keybind({Text = "Use turn", Value = "E", Mode = "Always", MobileButton = true, MobileLabel = "Use turn", Callback = quickAction})
@@ -852,6 +893,7 @@ connect(RunService.Heartbeat, function(dt)
         local start = os.clock()
         protected(updatePlayers)
         protected(autoThrowStep)
+        protected(autoShootStep)
         protected(warningStep)
         for _ = 1, 40 do
             local object = EffectQueue[EffectCursor]
@@ -901,7 +943,7 @@ local reloadState = rawget(getfenv(), "STATE")
 if reloadState and reloadState.onCleanup then reloadState.onCleanup(Unload) end
 
 _G.BP2 = {
-    Build = "1.1", Config = Config, State = State, Unload = Unload,
+    Build = "1.2", Config = Config, State = State, Unload = Unload,
     Actions = {UseTurn = quickAction, ClaimReward = claimReward, SetFPS = setFPS},
     Helpers = {Intercept = intercept, ClosestApproach = closestApproach, RewardIndex = rewardIndex, UsableTarget = usableTarget,
         EstimateMotion = estimateMotion, FuturePosition = futurePosition, TrajectoryIntercept = trajectoryIntercept, SmoothPoint = smoothPoint},
@@ -912,10 +954,12 @@ _G.BP2 = {
             Samples = State.Samples, MaxScanMs = State.MaxScanMs, Gun = State.Gun, Potato = State.Potato,
             Target = CurrentTarget and CurrentTarget.Name or nil, KnifeSpeed = KNIFE_SPEED,
             Throws = State.Throws, ThrowTarget = State.ThrowTarget, ThrowBusy = State.ThrowBusy,
-            HitRequests = State.HitRequests, LastHit = State.LastHit}
+            HitRequests = State.HitRequests, LastHit = State.LastHit,
+            GunShots = State.GunShots, GunAccepted = State.GunAccepted, GunTarget = State.GunTarget}
     end,
 }
 LastMode = mode()
 updatePlayers()
+if mode() == "Gunslinger" and gunHolder(LocalPlayer) then State.Gun = true end
 updateLight()
 if Config.FPS then setFPS(true) end
