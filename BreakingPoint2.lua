@@ -19,9 +19,9 @@ assert(Library.Loaded, "Game is still loading")
 
 local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
 local Config = {
-    AutoThrow = true, AutoShoot = true, Lead = true, Radius = 150,
+    AutoThrow = true, AutoShoot = true, Lead = true,
     Highlights = true, Names = true, ThreatsOnly = false,
-    TurnAlerts = true, KnifeWarnings = true, ArenaLight = false,
+    KnifeWarnings = true, ArenaLight = false,
     FPS = false, AutoRewards = false,
 }
 local Defaults = table.clone(Config)
@@ -32,7 +32,7 @@ if saved then
 end
 
 local State = {
-    Gun = false, Potato = false, Goose = false, Vote = false,
+    Gun = false, Potato = false, Goose = false,
     Busy = false, RewardBusy = false, LastAction = 0, LastWarning = 0, RewardRetry = 0,
     ThrowBusy = false, ThrowAfter = 0, Throws = 0, ThrowTarget = "", ShotId = nil, ShotUntil = 0,
     HitRequests = 0, LastHit = "",
@@ -58,10 +58,8 @@ local MarkerPosition
 local MarkerVelocity = Vector3.zero
 local MarkerSeen = 0
 local MarkerSelectAt = 0
-local LastBlade
 local LastMode
 local ModeLabel
-local TurnLabel
 local RewardLabel
 local KNIFE_SPEED = 135
 
@@ -245,20 +243,6 @@ local function usableTarget(player, knife)
     return Chairs[player.Name] ~= nil or gunHolder(player)
 end
 
-local function cursorPosition()
-    local camera = workspace.CurrentCamera
-    local screen = LocalPlayer.PlayerGui:FindFirstChild("ScreenGui")
-    local cross = screen and screen:FindFirstChild("cross")
-    local point = cross and cross:FindFirstChild("point")
-    if cross and cross.Visible and point and point:IsA("GuiObject") then
-        return point.AbsolutePosition, true
-    end
-    if UIS.PreferredInput == Enum.PreferredInput.Gamepad then
-        return camera.ViewportSize / 2, false
-    end
-    return UIS:GetMouseLocation(), false
-end
-
 local function clearPath(origin, position, target)
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
@@ -341,41 +325,6 @@ local function leadPoint(player, origin, release)
     if floorY and floorY < torso.Position.Y - .8 then airborne = true end
     local point = trajectoryIntercept(origin, torso.Position, velocity, acceleration, airborne, workspace.Gravity, floorY, KNIFE_SPEED)
     return point
-end
-
-local function selectTarget(knife)
-    local camera = workspace.CurrentCamera
-    if not camera or not living(LocalPlayer) then return nil end
-    local cursor, screenPoint = cursorPosition()
-    local ownBlade = blade(LocalPlayer)
-    local handle = ownBlade and ownBlade:FindFirstChild("Handle")
-    local origin = handle and handle:IsA("BasePart") and handle.Position or camera.CFrame.Position
-    local candidates = {}
-    for _, player in ipairs(ActivePlayers) do
-        if usableTarget(player, knife) then
-            local char = player.Character
-            local torso = char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
-            if torso and torso:IsA("BasePart") then
-                local position = knife and leadPoint(player, origin) or torso.Position
-                if position then
-                    local screen, visible
-                    if screenPoint then screen, visible = camera:WorldToScreenPoint(torso.Position)
-                    else screen, visible = camera:WorldToViewportPoint(torso.Position) end
-                    local distance = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
-                    if visible and distance <= Config.Radius * (CurrentTarget == player and 1.15 or 1) then
-                        candidates[#candidates + 1] = {Player = player, Position = position, Score = distance * (CurrentTarget == player and .85 or 1)}
-                    end
-                end
-            end
-        end
-    end
-    table.sort(candidates, function(a, b) return a.Score < b.Score end)
-    for _, candidate in ipairs(candidates) do
-        if not knife or clearPath(origin, candidate.Position, candidate.Player) then
-            return candidate.Player, candidate.Position
-        end
-    end
-    return nil
 end
 
 local function ownKnife()
@@ -497,33 +446,6 @@ local function autoShootStep()
     if target then shootGun(target, false) end
 end
 
-local function quickAction()
-    if not Running or State.Busy or UIS:GetFocusedTextBox() or not living(LocalPlayer) then return end
-    if not State.Gun and not State.Potato and not State.Goose then return end
-    if os.clock() - State.LastAction < 1 then return end
-    local target = selectTarget(false)
-    if not target then return end
-    local shield = false
-    if State.Gun and mode() == "Pillars" then
-        local chair = Chairs[target.Name]
-        local part = chair and chair:FindFirstChild("shield", true)
-        if not part or not part.Parent or part.Parent:GetAttribute("xen") then return end
-        shield = true
-    end
-    if not State.Potato and not State.Goose then shootGun(target, shield); return end
-    State.LastAction = os.clock()
-    State.Busy = true
-    if State.Potato then
-        State.Potato = false
-        protected(Library.network.send, "toss", target)
-        State.Busy = false
-    elseif State.Goose then
-        State.Goose = false
-        protected(Library.network.send, "goose", target)
-        State.Busy = false
-    end
-end
-
 local Folder = Instance.new("Folder")
 Folder.Name = "BP2Visuals"
 Folder.Parent = workspace
@@ -613,11 +535,6 @@ local function updatePlayers()
             entry.Label.Text = player.DisplayName .. (holder and " | Gun" or hasBlade and " | Knife" or "")
         end
     end
-    local own = blade(LocalPlayer)
-    if own and own ~= LastBlade and living(LocalPlayer) and Config.TurnAlerts then
-        notify("Knife ready")
-    end
-    LastBlade = own
 end
 
 local function setProperty(object, key, value)
@@ -703,7 +620,7 @@ local function claimReward()
 end
 
 local function resetTurn()
-    State.Gun, State.Potato, State.Goose, State.Vote = false, false, false, false
+    State.Gun, State.Potato, State.Goose = false, false, false
     State.ShotId, State.ShotUntil = nil, 0
     State.ThrowAfter = os.clock() + .2
     CurrentTarget = nil
@@ -712,24 +629,14 @@ end
 
 local function observe(name, packet)
     if name == "gun give" then
-        local fresh = not State.Gun
         State.Gun = true
-        if fresh and Config.TurnAlerts then
-            notify("Your gun turn", Config.AutoShoot and mode() == "Gunslinger" and "Auto shoot ready" or "E uses the player nearest your cursor")
-        end
     elseif name == "disable point" or name == "nopoint" then State.Gun = false
     elseif name == "givepotato" then
-        if not State.Potato and Config.TurnAlerts then notify("You have the potato", "E passes it to the player nearest your cursor") end
         State.Potato = true
     elseif name == "takepotato" then State.Potato = false
     elseif name == "goose" then
         State.Goose = true
-        if Config.TurnAlerts then notify("Choose a player", "E selects the player nearest your cursor") end
     elseif name == "nogoose" then State.Goose = false
-    elseif name == "vote" then
-        if not State.Vote and Config.TurnAlerts then notify("Voting open") end
-        State.Vote = true
-    elseif name == "no vote" then State.Vote = false
     elseif name == "results" then resetTurn()
     elseif name == "throw knife" and type(packet) == "table" and packet.player ~= LocalPlayer
         and finiteVector(packet.start) and finiteVector(packet.target) then
@@ -815,14 +722,10 @@ end
 local Aim = Combat:Section("Knife")
 toggle(Aim, "Auto throw", "AutoThrow")
 toggle(Aim, "Lead marker", "Lead")
-local Turn = Combat:Section("Your turn")
-toggle(Turn, "Auto shoot", "AutoShoot"):SetTooltip("Gunslinger")
-toggle(Turn, "Turn alerts", "TurnAlerts")
-toggle(Turn, "Knife warning", "KnifeWarnings")
-Turn:Keybind({Text = "Use turn", Value = "E", Mode = "Always", MobileButton = true, MobileLabel = "Use turn", Callback = quickAction})
-Turn:Slider({Text = "Target radius", Min = 40, Max = 300, Value = Config.Radius, Suffix = "px", Flag = "Radius", Callback = function(v) Config.Radius = v end})
-ModeLabel = Turn:Paragraph("Waiting")
-TurnLabel = Turn:Paragraph("Waiting for your turn")
+toggle(Aim, "Knife warning", "KnifeWarnings")
+local Gun = Combat:Section("Gun")
+toggle(Gun, "Auto shoot", "AutoShoot"):SetTooltip("Gunslinger")
+ModeLabel = Gun:Paragraph("Waiting")
 
 local PlayersSection = Visuals:Section("Players")
 toggle(PlayersSection, "Highlights", "Highlights")
@@ -858,7 +761,7 @@ Preferences:Button({Text = "Unload", Callback = function() if Unload then Unload
 connect(RS.network.RemoteEvent.OnClientEvent, function(name, packet)
     if Running then protected(observe, name, packet) end
 end)
-connect(LocalPlayer.CharacterAdded, function() resetTurn(); LastBlade = nil end)
+connect(LocalPlayer.CharacterAdded, resetTurn)
 local modeConnection = Library.cache.changed("gamemode", function()
     resetTurn()
     LastMode = mode()
@@ -914,7 +817,6 @@ connect(RunService.Heartbeat, function(dt)
             local currentMode = mode()
             if currentMode ~= LastMode then resetTurn(); LastMode = currentMode end
             ModeLabel:Set(currentMode)
-            TurnLabel:Set(State.Potato and "Pass the potato | E" or State.Goose and "Choose a player | E" or State.Gun and "Gun ready | E" or ownKnife() and "Knife ready" or State.Vote and "Voting open" or "Waiting for your turn")
             updateLight()
             local save = Library.saves.get()
             local rewards = save and save.playtimerewards
@@ -946,8 +848,8 @@ local reloadState = rawget(getfenv(), "STATE")
 if reloadState and reloadState.onCleanup then reloadState.onCleanup(Unload) end
 
 _G.BP2 = {
-    Build = "1.2", Config = Config, State = State, Unload = Unload,
-    Actions = {UseTurn = quickAction, ClaimReward = claimReward, SetFPS = setFPS},
+    Build = "1.3", Config = Config, State = State, Unload = Unload,
+    Actions = {ClaimReward = claimReward, SetFPS = setFPS},
     Helpers = {Intercept = intercept, ClosestApproach = closestApproach, RewardIndex = rewardIndex, UsableTarget = usableTarget,
         EstimateMotion = estimateMotion, FuturePosition = futurePosition, TrajectoryIntercept = trajectoryIntercept, SmoothPoint = smoothPoint},
     Diagnostics = function()
