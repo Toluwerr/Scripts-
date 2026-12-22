@@ -925,7 +925,7 @@ local function restorePlatformStand()
 		platformOriginals[humanoid] = nil
 	end
 end
-local mobileFly = {}
+local mobileFly: {[string]: boolean} = {}
 local mobileControls = {}
 local flyKeys = {
 	W = Vector3.new(0, 0, -1),
@@ -1391,40 +1391,45 @@ connect(CollectionService:GetInstanceRemovedSignal("ThrowingKnife"), function(in
     end
 end)
 
-local function closestPass(offset, relative, horizon, halfHeight)
+local function closestPassValues(ox, oy, oz, vx, vy, vz, horizon, halfHeight)
     local low, high = 0, horizon
-    if math.abs(relative.Y) < 0.001 then
-        if math.abs(offset.Y) > halfHeight then return nil end
+    if math.abs(vy) < 0.001 then
+        if math.abs(oy) > halfHeight then return nil end
     else
-        local a, b = (-halfHeight - offset.Y) / relative.Y, (halfHeight - offset.Y) / relative.Y
+        local a, b = (-halfHeight - oy) / vy, (halfHeight - oy) / vy
         low, high = math.max(0, math.min(a, b)), math.min(horizon, math.max(a, b))
         if low > high then return nil end
     end
-    local speed = relative.X * relative.X + relative.Z * relative.Z
-    local t = speed > 0.001 and math.clamp(-(offset.X * relative.X + offset.Z * relative.Z) / speed, low, high) or low
-    local nearest = offset + relative * t
-    return t, Vector3.new(nearest.X, 0, nearest.Z).Magnitude
+    local speed = vx * vx + vz * vz
+    local t = speed > 0.001 and math.clamp(-(ox * vx + oz * vz) / speed, low, high) or low
+    local x, z = ox + vx * t, oz + vz * t
+    return t, math.sqrt(x * x + z * z)
 end
 
-local function dodgeClearance(offset, velocity, first, resume, duration, horizon, halfHeight)
-    local _, firstDistance = closestPass(offset, velocity - first, math.min(duration, horizon), halfHeight)
+local function closestPass(offset, relative, horizon, halfHeight)
+    return closestPassValues(offset.X, offset.Y, offset.Z, relative.X, relative.Y, relative.Z, horizon, halfHeight)
+end
+
+local function dodgeClearanceValues(ox, oy, oz, vx, vy, vz, fx, fy, fz, rx, ry, rz, duration, horizon, halfHeight)
+    local dx, dy, dz = vx - fx, vy - fy, vz - fz
+    local _, firstDistance = closestPassValues(ox, oy, oz, dx, dy, dz, math.min(duration, horizon), halfHeight)
     local secondDistance
     if duration < horizon then
-        local nextOffset = offset + (velocity - first) * duration
-        _, secondDistance = closestPass(nextOffset, velocity - resume, horizon - duration, halfHeight)
+        _, secondDistance = closestPassValues(ox + dx * duration, oy + dy * duration, oz + dz * duration,
+            vx - rx, vy - ry, vz - rz, horizon - duration, halfHeight)
     end
     return math.min(firstDistance or math.huge, secondDistance or math.huge)
 end
 
+local function dodgeClearance(offset, velocity, first, resume, duration, horizon, halfHeight)
+    return dodgeClearanceValues(offset.X, offset.Y, offset.Z, velocity.X, velocity.Y, velocity.Z,
+        first.X, first.Y, first.Z, resume.X, resume.Y, resume.Z, duration, horizon, halfHeight)
+end
+
 local function blendDodge(move, side, amount)
-    local magnitude = math.min(move.Magnitude, 1)
-    if magnitude > 0.05 then
-        local forward = move.Unit
-        local lateral = side - forward * side:Dot(forward)
-        if lateral.Magnitude < 0.05 then return move end
-        return (forward + lateral.Unit * amount * 0.55).Unit * magnitude
-    end
-    return side * amount
+    amount = math.clamp(amount, 0, 1)
+    local direction = move:Lerp(side, amount)
+    return direction.Magnitude > 1 and direction.Unit or direction
 end
 
 local function limitMovement(move)
@@ -1521,21 +1526,27 @@ local function safeDodge(root, direction, duration, speed, character, projectile
     local params = dodgeParams(character, projectile)
     params.RespectCanCollide = true
     params.CollisionGroup = root.CollisionGroup
-    local size = Vector3.new(math.max(1.8, root.Size.X), math.max(2.5, root.Size.Y), math.max(1, root.Size.Z))
+    local size = Vector3.new(math.max(2.3, root.Size.X + 0.2), math.max(3.6, root.Size.Y + 1.5), math.max(2.1, root.Size.Z + 0.4))
     if Workspace:Blockcast(root.CFrame, size, travel, params) then return false end
     local down = Vector3.new(0, -9, 0)
     local start = Workspace:Raycast(root.Position + Vector3.yAxis, down, params)
-    local finish = Workspace:Raycast(root.Position + travel + Vector3.yAxis, down, params)
-    return start ~= nil and finish ~= nil and finish.Normal.Y > 0.5
-        and finish.Position.Y >= start.Position.Y - 1.5
+    if not start or start.Normal.Y < 0.5 then return false end
+    local samples = math.clamp(math.ceil(travel.Magnitude / 1.25), 2, 8)
+    for index = 1, samples do
+        local hit = Workspace:Raycast(root.Position + travel * (index / samples) + Vector3.yAxis, down, params)
+        if not hit or hit.Normal.Y < 0.5 or hit.Position.Y < start.Position.Y - 1.5 or hit.Position.Y > start.Position.Y + 2 then return false end
+    end
+    return true
 end
 
-local function findDodge(root, humanoid, move, now)
+local function findDodge(root, humanoid, move, now, previous)
     local started = os.clock()
+    local ping = math.clamp(LocalPlayer:GetNetworkPing(), 0, 0.2)
+    local horizon = 0.95 + ping * 0.5
     local baseVelocity = Vector3.new(move.X * humanoid.WalkSpeed, root.AssemblyLinearVelocity.Y, move.Z * humanoid.WalkSpeed)
-    local halfHeight = math.max(2.7, humanoid.HipHeight + root.Size.Y * 0.5)
-    local radius = math.max(1.55, root.Size.X * 0.5 + 0.65)
-    local best
+    local halfHeight = math.max(2.9, humanoid.HipHeight + root.Size.Y * 0.5 + 0.25)
+    local radius = math.max(2.05, root.Size.X * 0.5 + 0.9) + math.min(0.4, humanoid.WalkSpeed * ping * 0.12)
+    local threats, primary = {}, nil
     State.DodgeStats.Scans += 1
     for instance in pairs(dodgeProjectiles) do
         if not instance.Parent then
@@ -1547,39 +1558,67 @@ local function findDodge(root, humanoid, move, now)
             if position and owner ~= LocalPlayer and (not owner or teamRelation(owner) ~= true) then
                 local offset, relative = position - root.Position, velocity - baseVelocity
                 if offset.X * relative.X + offset.Z * relative.Z < 0 then
-                    local t, distance = closestPass(offset, relative, 0.65, halfHeight)
-                    if t and t > 0.025 and distance < radius and (not best or t < best.Time)
-                        and knifePathClear(position, root.Position + baseVelocity * t, humanoid.Parent, instance) then
-                        best = {Source = instance, Position = position, Velocity = velocity, Time = t, Distance = distance}
+                    local t, distance = closestPass(offset, relative, horizon, halfHeight)
+                    if t and distance < radius + 5 and knifePathClear(position, root.Position + baseVelocity * t, humanoid.Parent, instance) then
+                        local threat = {Source = instance, Position = position, Velocity = velocity, Time = t, Distance = distance}
+                        threats[#threats + 1] = threat
+                        if distance < radius and (not primary or t < primary.Time) then primary = threat end
                     end
                 end
             end
         end
     end
-    if best then
-        local heading = move.Magnitude > 0.05 and move.Unit
-            or Vector3.new(best.Velocity.X, 0, best.Velocity.Z).Unit
-        local side = Vector3.new(-heading.Z, 0, heading.X)
-        local lateralSpeed = humanoid.WalkSpeed * (move.Magnitude > 0.05 and 0.48 or 1)
-        local duration = math.clamp((radius + 0.55 - best.Distance) / math.max(1, lateralSpeed) + 0.04, 0.1, 0.32)
-        local bestClearance, selected = best.Distance + 0.3, nil
-        for _, sign in ipairs({1, -1}) do
-            local lateral = side * sign
-            local direction = blendDodge(move, lateral, 1)
-            local velocity = Vector3.new(direction.X * humanoid.WalkSpeed, baseVelocity.Y, direction.Z * humanoid.WalkSpeed)
-            local delayed = best.Position - root.Position + (best.Velocity - baseVelocity) * 0.04
-            local clearance = dodgeClearance(delayed, best.Velocity, velocity, baseVelocity, duration, 0.65, halfHeight)
-            if clearance > bestClearance and safeDodge(root, direction, duration, humanoid.WalkSpeed, humanoid.Parent, best.Source) then
-                selected, bestClearance = lateral, clearance
+    if not primary then
+        State.DodgeStats.MaxScanMs = math.max(State.DodgeStats.MaxScanMs, (os.clock() - started) * 1000)
+        return nil
+    end
+    table.sort(threats, function(a, b) return a.Time < b.Time end)
+    while #threats > 8 do table.remove(threats) end
+    if not table.find(threats, primary) then threats[#threats] = primary end
+    local heading = Vector3.new(primary.Velocity.X, 0, primary.Velocity.Z)
+    if heading.Magnitude < 0.01 then return nil end
+    heading = heading.Unit
+    local side = Vector3.new(-heading.Z, 0, heading.X)
+    local candidates = {}
+    local reaction = math.min(math.clamp(0.025 + ping * 0.35, 0.025, 0.085), primary.Time * 0.25)
+    local goal = radius + 0.85
+    local rx, ry, rz = baseVelocity.X, baseVelocity.Y, baseVelocity.Z
+    for _, threat in ipairs(threats) do
+        local delayed = threat.Position - root.Position + (threat.Velocity - baseVelocity) * reaction
+        threat.OX, threat.OY, threat.OZ = delayed.X, delayed.Y, delayed.Z
+        threat.VX, threat.VY, threat.VZ = threat.Velocity.X, threat.Velocity.Y, threat.Velocity.Z
+    end
+    for _, sign in ipairs({1, -1}) do
+        for _, bias in ipairs({0, 0.35, -0.35}) do
+            local direction = (side * sign + heading * bias).Unit
+            local fx, fy, fz = direction.X * humanoid.WalkSpeed, baseVelocity.Y, direction.Z * humanoid.WalkSpeed
+            for _, duration in ipairs({0.16, 0.26, 0.38, 0.5}) do
+                local clearance = math.huge
+                for _, threat in ipairs(threats) do
+                    local distance = dodgeClearanceValues(threat.OX, threat.OY, threat.OZ, threat.VX, threat.VY, threat.VZ,
+                        fx, fy, fz, rx, ry, rz, duration, horizon - reaction, halfHeight)
+                    clearance = math.min(clearance, distance)
+                end
+                if clearance > primary.Distance + 0.1 or (primary.Time < 0.16 and clearance >= primary.Distance - 0.02) then
+                    local continuity = previous and previous.Side:Dot(direction) or 0
+                    local score = math.min(clearance, goal) * 10 - duration * 1.5 + continuity * 0.3 + direction:Dot(move) * 0.08
+                    candidates[#candidates + 1] = {Direction = direction, Duration = duration, Clearance = clearance, Score = score}
+                end
             end
         end
-        if selected then
-            State.DodgeStats.Steps += 1
-            best.Side, best.Start, best.Finish = selected, now, now + duration
-            dodgePlan = best
-        end
+    end
+    table.sort(candidates, function(a, b) return a.Score > b.Score end)
+    local selected
+    for _, candidate in ipairs(candidates) do
+        if safeDodge(root, candidate.Direction, candidate.Duration, humanoid.WalkSpeed, humanoid.Parent, primary.Source) then selected = candidate; break end
     end
     State.DodgeStats.MaxScanMs = math.max(State.DodgeStats.MaxScanMs, (os.clock() - started) * 1000)
+    if not selected then return nil end
+    primary.Side, primary.Start, primary.Finish = selected.Direction, now, now + selected.Duration
+    primary.HoldUntil = now + math.min(0.1, selected.Duration)
+    State.DodgeStats.LastClearance = selected.Clearance
+    State.DodgeStats.Threats = #threats
+    return primary
 end
 
 local function releaseDodge()
@@ -1598,22 +1637,25 @@ end
 local function dodgeStep()
     if not Config.Combat.AutoDodge or not next(dodgeProjectiles) then releaseDodge(); return end
     local humanoid, root = getHumanoid(), getRoot()
-    if not Config.Combat.AutoDodge or not isAlive(LocalPlayer) or not humanoid or not root
-        or humanoid.SeatPart or humanoid.PlatformStand or Config.Movement.Fly
-        or UserInputService:GetFocusedTextBox() or humanoid.WalkSpeed < 5 then
-        releaseDodge()
-        return
-    end
+    if not isAlive(LocalPlayer) or not humanoid or not root or humanoid.SeatPart or humanoid.PlatformStand or Config.Movement.Fly
+        or UserInputService:GetFocusedTextBox() or humanoid.WalkSpeed < 5 then releaseDodge(); return end
     local now = os.clock()
     local move = userMovement(humanoid, root)
-    if dodgePlan and (now >= dodgePlan.Finish or not dodgePlan.Source.Parent) then dodgePlan = nil end
-    if not dodgePlan and now >= nextDodgeScan then
-        nextDodgeScan = now + 1 / 30
-        findDodge(root, humanoid, move, now)
+    if dodgePlan and (now >= dodgePlan.Finish or not dodgePlan.Source.Parent) then releaseDodge() end
+    if now >= nextDodgeScan then
+        nextDodgeScan = now + 1 / 40
+        local previous = dodgePlan
+        local selected = findDodge(root, humanoid, move, now, previous)
+        if selected then
+            if previous and previous.Source == selected.Source and previous.Side:Dot(selected.Side) > 0.94 then
+                selected.Start = previous.Start
+            else State.DodgeStats.Steps += 1 end
+            dodgePlan = selected
+        elseif previous and now >= previous.HoldUntil then releaseDodge() end
     end
     if dodgePlan then
-        local ramp = math.min(1, (now - dodgePlan.Start) / 0.025, (dodgePlan.Finish - now) / 0.025)
-        humanoid:Move(blendDodge(move, dodgePlan.Side, math.max(0, ramp)), false)
+        local ramp = math.min(1, (now - dodgePlan.Start + 1 / 120) / 0.012)
+        humanoid:Move(blendDodge(move, dodgePlan.Side, ramp), false)
     end
 end
 
@@ -1970,7 +2012,7 @@ _G.MM2 = {
     AutoDodge = setAutoDodge,
     Config = Config,
     Refresh = refreshPlayerData,
-    Build = "2.5",
+    Build = "2.6",
     State = State,
     Actions = {
         Throw = function() return attack("Knife", true) end,
