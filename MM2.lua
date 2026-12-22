@@ -1206,28 +1206,57 @@ local function interceptTime(offset, velocity, speed)
 end
 
 local motion = setmetatable({}, {__mode = "k"})
+local function validVelocity(value)
+    if typeof(value) ~= "Vector3" then return Vector3.zero end
+    local magnitude = value.Magnitude
+    return magnitude == magnitude and magnitude <= 120 and value or Vector3.zero
+end
+
 local function sampleMotion(now)
     for _, player in ipairs(Players:GetPlayers()) do
         local character = player.Character
         local root = character and character:FindFirstChild("HumanoidRootPart")
         if root and isAlive(player) then
             local previous = motion[player]
-            local velocity = root.AssemblyLinearVelocity
+            local reported = validVelocity(root.AssemblyLinearVelocity)
+            local velocity = reported
             if previous and previous.root == root then
                 local dt = now - previous.t
-                if dt > 0 and dt < 0.5 then
+                if dt > 0 and dt < 0.35 then
                     local measured = (root.Position - previous.position) / dt
                     if measured.Magnitude < 120 then
-                        velocity = previous.velocity:Lerp(measured, math.clamp(dt * 14, 0, 1))
+                        local changed = (reported - previous.reported).Magnitude > 8
+                        if changed then velocity = reported
+                        else
+                            local estimate = reported.Magnitude > 0.05 and reported:Lerp(measured, 0.2) or measured
+                            velocity = previous.velocity:Lerp(estimate, math.clamp(dt * 24, 0, 1))
+                        end
                     end
                 end
             end
-            if velocity.Magnitude > 120 then velocity = Vector3.zero end
-            motion[player] = {root = root, t = now, position = root.Position, velocity = velocity}
-        else
-            motion[player] = nil
-        end
+            motion[player] = {root = root, t = now, position = root.Position, velocity = validVelocity(velocity), reported = reported}
+        else motion[player] = nil end
     end
+end
+
+local function targetVelocity(player, part)
+    local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    local reported = validVelocity(root and root.AssemblyLinearVelocity or part.AssemblyLinearVelocity)
+    local sample = motion[player]
+    if not sample or sample.root ~= root or os.clock() - sample.t > 0.18 then return reported end
+    if (reported - sample.reported).Magnitude > 8 then return reported end
+    if reported.Magnitude > 0.05 then return sample.velocity:Lerp(reported, 0.6) end
+    return sample.velocity
+end
+
+local function observeKnifeSpeed(model)
+    if not Running or not model.Parent then return end
+    local link = model:FindFirstChild("HandleLink")
+    local handle = link and link:IsA("ObjectValue") and link.Value
+    local character, backpack = getCharacter(), LocalPlayer:FindFirstChildOfClass("Backpack")
+    if not handle or not ((character and handle:IsDescendantOf(character)) or (backpack and handle:IsDescendantOf(backpack))) then return end
+    local speed = tonumber(model:GetAttribute("ThrowSpeed"))
+    if speed and speed == speed and speed > 0 and speed < math.huge then State.KnifeSpeed = speed end
 end
 
 local function clearPath(origin, position, character, ignoreTarget)
@@ -1259,9 +1288,7 @@ local function getOrigin(tool, weapon)
 end
 
 local function aimAt(player, part, origin, weapon)
-    local sample = motion[player]
-    local velocity = sample and sample.velocity or part.AssemblyLinearVelocity
-    if velocity.Magnitude > 120 then velocity = Vector3.zero end
+    local velocity = targetVelocity(player, part)
     local latency = math.clamp(LocalPlayer:GetNetworkPing(), 0, 0.15)
     if weapon == "Gun" then return part.Position + velocity * latency end
     local position = part.Position + velocity * latency
@@ -1377,6 +1404,8 @@ local nextDodgeScan = 0
 State.DodgeStats = {Scans = 0, Steps = 0, MaxScanMs = 0, Tracked = 0}
 
 local function trackKnife(instance)
+    observeKnifeSpeed(instance)
+    task.delay(0.1, function() observeKnifeSpeed(instance) end)
     if not dodgeProjectiles[instance] and State.DodgeStats.Tracked < 128 then
         dodgeProjectiles[instance] = {}
         State.DodgeStats.Tracked += 1
@@ -1879,6 +1908,22 @@ connect(UserInputService.JumpRequest, onJumpRequest)
 connect(UserInputService.InputBegan, onInputBegan)
 connect(RunService.RenderStepped, flyRenderStep)
 
+local autoFireControls = {}
+local function notifyAutomatic(weapon, enabled)
+    if not Running or not Window then return end
+    Window:Notify({Title = weapon == "Gun" and "Auto shoot" or "Auto throw", Description = enabled and "On" or "Off", Type = "info", Duration = 1.5})
+end
+
+local function toggleAutomatic(weapon)
+    if not Running or UserInputService:GetFocusedTextBox() then return end
+    local key = weapon == "Gun" and "AutoShoot" or "AutoThrow"
+    local value = not Config.Combat[key]
+    local control = autoFireControls[weapon]
+    if control then control:Set(value, true)
+    else Config.Combat[key] = value; notifyAutomatic(weapon, value) end
+    return value
+end
+
 local function buildWindow()
     Window = Reborn:CreateWindow({Title = "MM2", Size = Vector2.new(540, 370), AutoScale = true, ToggleKey = "Right Shift"})
     local visuals = Window:Tab("ESP", "eye")
@@ -1937,10 +1982,12 @@ local function buildWindow()
         end}))
     end
     local throwing, shooting = combat:Section("Throw"), combat:Section("Shoot")
-    toggle(throwing, "Auto throw", Config.Combat, "AutoThrow")
+    autoFireControls.Knife = toggle(throwing, "Auto throw", Config.Combat, "AutoThrow", function(value) notifyAutomatic("Knife", value) end)
+    throwing:Keybind({Text = "Auto throw key", Value = "Q", Mode = "Press", MobileButton = false, Callback = function() toggleAutomatic("Knife") end})
     throwing:Keybind({Text = "Throw", Value = "C", Mode = "Press", MobileButton = true, MobileLabel = "Throw", Callback = function() requestAttack("Knife") end})
     slider(throwing, "Range", Config.Combat, "ThrowRadius", 10, 300, " studs")
-    toggle(shooting, "Auto shoot", Config.Combat, "AutoShoot")
+    autoFireControls.Gun = toggle(shooting, "Auto shoot", Config.Combat, "AutoShoot", function(value) notifyAutomatic("Gun", value) end)
+    shooting:Keybind({Text = "Auto shoot key", Value = "R", Mode = "Press", MobileButton = false, Callback = function() toggleAutomatic("Gun") end})
     shooting:Keybind({Text = "Shoot", Value = "G", Mode = "Press", MobileButton = true, MobileLabel = "Shoot", Callback = function() requestAttack("Gun") end})
     slider(shooting, "Range", Config.Combat, "ShootRadius", 10, 300, " studs")
     slider(shooting, "Aim radius", Config.Combat, "AimRadius", 80, 800, " px")
@@ -2012,9 +2059,11 @@ _G.MM2 = {
     AutoDodge = setAutoDodge,
     Config = Config,
     Refresh = refreshPlayerData,
-    Build = "2.6",
+    Build = "2.7",
     State = State,
     Actions = {
+        ToggleAutoShoot = function() return toggleAutomatic("Gun") end,
+        ToggleAutoThrow = function() return toggleAutomatic("Knife") end,
         Throw = function() return attack("Knife", true) end,
         Shoot = function() return attack("Gun", true) end,
     },
