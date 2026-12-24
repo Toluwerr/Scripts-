@@ -1252,28 +1252,46 @@ local function predictPosition(position, velocity, acceleration, airborne, gravi
     return Vector3.new(horizontal.X, y, horizontal.Z)
 end
 
-local function knifeIntercept(origin, position, velocity, acceleration, airborne, gravity, floorY, speed, latency)
+local function constrainedPosition(position, velocity, acceleration, airborne, gravity, floorY, time, limits)
+    if not limits then return predictPosition(position, velocity, acceleration, airborne, gravity, floorY, time) end
+    local point = predictPosition(position, velocity, acceleration, false, gravity, nil, time)
+    if limits.wallTime and time > limits.wallTime then
+        local contact = predictPosition(position, velocity, acceleration, false, gravity, nil, limits.wallTime)
+        local duration = math.min(time - limits.wallTime, limits.slideDuration or math.huge)
+        point = contact + limits.slideVelocity * duration
+    end
+    local fall = not airborne and limits.fallTime
+    local falling = airborne and velocity.Y - gravity * time <= 0 or fall and time >= fall
+    local y = position.Y
+    if airborne then y += velocity.Y * time - .5 * gravity * time * time
+    elseif fall and time > fall then y -= .5 * gravity * (time - fall) ^ 2 end
+    local ceiling = position.Y + (airborne and math.max(velocity.Y, 0) ^ 2 / (2 * math.max(gravity, .001)) or .5)
+    if falling and floorY and floorY <= ceiling then y = math.max(y, floorY) end
+    return Vector3.new(point.X, y, point.Z)
+end
+
+local function knifeIntercept(origin, position, velocity, acceleration, airborne, gravity, floorY, speed, latency, limits)
     if type(speed) ~= "number" or speed ~= speed or speed <= 0 or speed == math.huge then return nil end
     local initial = position + velocity * latency
     local time = interceptTime(initial - origin, velocity, speed) or (position - origin).Magnitude / speed
     local point
     for _ = 1, 8 do
         if time > 3.2 then break end
-        point = predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time)
+        point = constrainedPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time, limits)
         local nextTime = (point - origin).Magnitude / speed
         if math.abs(nextTime - time) < .00005 then return point, nextTime end
         time = nextTime
     end
     local low, high = 0, 3.2
-    local endPoint = predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + high)
+    local endPoint = constrainedPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + high, limits)
     if (endPoint - origin).Magnitude > speed * high then return nil end
     for _ = 1, 20 do
         time = (low + high) * .5
-        point = predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time)
+        point = constrainedPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time, limits)
         if (point - origin).Magnitude > speed * time then low = time else high = time end
     end
     time = (low + high) * .5
-    return predictPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time), time
+    return constrainedPosition(position, velocity, acceleration, airborne, gravity, floorY, latency + time, limits), time
 end
 
 local function smoothLead(position, velocity, goal, dt, rate)
@@ -1314,23 +1332,78 @@ local function targetVelocity(player, part)
     return sample.velocity
 end
 
-local function targetGround(player, root, sample, position)
-    local character = player.Character
-    local humanoid = character and character.FindFirstChildOfClass and character:FindFirstChildOfClass("Humanoid")
-    if not humanoid then return sample.groundY end
-    local leg = character:FindFirstChild("Left Leg")
-    local height = root.Size.Y * .5 + humanoid.HipHeight + (leg and leg:IsA("BasePart") and leg.Size.Y or 0)
+local motionGeometry: {[string]: any} = {nextRefresh = 0}
+local function motionCastParams()
+    local now = os.clock()
+    if motionGeometry.params and now < motionGeometry.nextRefresh then return motionGeometry.params end
     local ignore = {}
     for _, active in ipairs(Players:GetPlayers()) do if active.Character then ignore[#ignore + 1] = active.Character end end
     for _, item in ipairs(CollectionService:GetTagged("WeaponPassthrough")) do ignore[#ignore + 1] = item end
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = ignore
-    local start = Vector3.new(position.X, root.Position.Y + 3, position.Z)
-    local hit = Workspace:Raycast(start, Vector3.new(0, -120, 0), params)
-    sample.groundY = hit and hit.Position.Y + height or nil
+    params.RespectCanCollide = true
+    motionGeometry.params, motionGeometry.nextRefresh = params, now + .25
+    return params
+end
+
+local function targetGround(player, root, sample, position, params)
+    local character = player.Character
+    local humanoid = character and character.FindFirstChildOfClass and character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return sample.groundY end
+    local leg = character:FindFirstChild("Left Leg")
+    local height = root.Size.Y * .5 + humanoid.HipHeight + (leg and leg:IsA("BasePart") and leg.Size.Y or 0)
+    local start = Vector3.new(position.X, root.Position.Y + .4, position.Z)
+    local hit = Workspace:Raycast(start, Vector3.new(0, -160, 0), params or motionCastParams())
+    sample.groundY = hit and hit.Normal.Y > .55 and hit.Position.Y + height or nil
     sample.groundAt = os.clock()
     return sample.groundY
+end
+
+local function targetTrajectory(player, root, sample, velocity, acceleration, airborne, horizon)
+    local character = player.Character
+    if not character or not character.FindFirstChildOfClass or not character:FindFirstChildOfClass("Humanoid") then return nil, sample.groundY end
+    local params = motionCastParams()
+    local limits = {}
+    local horizontal = velocity * Vector3.new(1, 0, 1)
+    local speed = horizontal.Magnitude
+    local displacement = horizontal * horizon + acceleration * (.5 * math.min(horizon, .12) ^ 2)
+    if not airborne and displacement.Magnitude > .05 then
+        local radius = math.clamp(math.max(root.Size.X, root.Size.Z) * .45, .35, 1.1)
+        local hit = Workspace:Spherecast(root.Position, radius, displacement, params)
+        if hit and math.abs(hit.Normal.Y) < .65 and speed > .1 then
+            local low, high = 0, horizon
+            for _ = 1, 12 do
+                local mid = (low + high) * .5
+                local travel = horizontal * mid + acceleration * (.5 * math.min(mid, .12) ^ 2)
+                if travel.Magnitude < math.max(0, hit.Distance - .04) then low = mid else high = mid end
+            end
+            limits.wallTime = (low + high) * .5
+            local normal = (hit.Normal * Vector3.new(1, 0, 1)).Unit
+            limits.slideVelocity = horizontal - normal * math.min(0, horizontal:Dot(normal))
+            local duration = math.max(0, horizon - limits.wallTime)
+            local tangent = limits.slideVelocity * duration
+            if tangent.Magnitude > .05 then
+                local contact = root.Position + displacement.Unit * math.max(0, hit.Distance - .04)
+                local second = Workspace:Spherecast(contact, radius, tangent, params)
+                if second then limits.slideDuration = math.max(0, second.Distance - .04) / limits.slideVelocity.Magnitude end
+            end
+        end
+    end
+    local endpoint = constrainedPosition(root.Position, velocity, acceleration, false, 0, nil, horizon, limits)
+    local ground = targetGround(player, root, sample, endpoint, params)
+    if not airborne and (not ground or ground < root.Position.Y - 1.25) and speed > .1 then
+        local low, high = 0, horizon
+        for _ = 1, 5 do
+            local mid = (low + high) * .5
+            local point = constrainedPosition(root.Position, velocity, acceleration, false, 0, nil, mid, limits)
+            local support = targetGround(player, root, sample, point, params)
+            if support and support >= root.Position.Y - 1.25 then low = mid else high = mid end
+        end
+        limits.fallTime = (low + high) * .5
+    end
+    sample.groundY = ground
+    return limits, ground
 end
 
 local function observeKnifeSpeed(model)
@@ -1371,7 +1444,7 @@ local function getOrigin(tool, weapon)
     return handle and handle:IsA("BasePart") and handle.CFrame or nil
 end
 
-local function aimAt(player, part, origin, weapon, release)
+local function aimAt(player, part, origin, weapon, _release)
     local velocity = targetVelocity(player, part)
     local ping = LocalPlayer:GetNetworkPing()
     local latency = type(ping) == "number" and ping == ping and math.clamp(ping, 0, .15) or 0
@@ -1387,16 +1460,22 @@ local function aimAt(player, part, origin, weapon, release)
     if (validVelocity(root.AssemblyLinearVelocity) - sample.reported).Magnitude > 8 then acceleration = Vector3.zero end
     local airborne = not sample.grounded or math.abs(velocity.Y) > 8
     local floorY = sample.groundY and sample.groundY + part.Position.Y - root.Position.Y
-    if release or airborne and (not floorY or os.clock() - sample.groundAt > .12) then
-        local horizon = latency + (weapon == "Knife" and (part.Position - origin).Magnitude / State.KnifeSpeed or 0)
-        local guess = part.Position + velocity * Vector3.new(1, 0, 1) * horizon
-        local ground = targetGround(player, root, sample, guess)
-        floorY = ground and ground + part.Position.Y - root.Position.Y
-    end
-    if floorY and floorY < part.Position.Y - .8 then airborne = true end
     local gravity = tonumber(Workspace.Gravity) or 196.2
-    if weapon == "Gun" then return predictPosition(part.Position, velocity, acceleration, airborne, gravity, floorY, latency) end
-    return knifeIntercept(origin, part.Position, velocity, acceleration, airborne, gravity, floorY, State.KnifeSpeed, latency)
+    local horizon = latency
+    if weapon == "Knife" then
+        local _, flight = knifeIntercept(origin, part.Position, velocity, acceleration, airborne, gravity, floorY, State.KnifeSpeed, latency)
+        horizon += flight or math.min(3.2, (part.Position - origin).Magnitude / State.KnifeSpeed)
+    end
+    local limits, ground = targetTrajectory(player, root, sample, velocity, acceleration, airborne, horizon)
+    if limits then floorY = ground and ground + part.Position.Y - root.Position.Y end
+    if weapon == "Gun" then return constrainedPosition(part.Position, velocity, acceleration, airborne, gravity, floorY, latency, limits) end
+    local point, flight = knifeIntercept(origin, part.Position, velocity, acceleration, airborne, gravity, floorY, State.KnifeSpeed, latency, limits)
+    if limits and flight and flight + latency > horizon + .05 then
+        limits, ground = targetTrajectory(player, root, sample, velocity, acceleration, airborne, flight + latency)
+        floorY = ground and ground + part.Position.Y - root.Position.Y
+        return knifeIntercept(origin, part.Position, velocity, acceleration, airborne, gravity, floorY, State.KnifeSpeed, latency, limits)
+    end
+    return point, flight
 end
 
 local function chooseTarget(tool, weapon, manual, release)
@@ -1420,27 +1499,27 @@ local function chooseTarget(tool, weapon, manual, release)
             local targetRoot = character and character:FindFirstChild("HumanoidRootPart")
             if targetRoot then
                 local distance = (targetRoot.Position - root.Position).Magnitude
-                if distance <= radius then
+                if distance <= radius and (manual or not bestScore or distance < bestScore) then
                     local parts = {character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or targetRoot,
                         targetRoot, character:FindFirstChild("Head")}
                     for _, part in ipairs(parts) do
-                        local point = aimAt(player, part, origin.Position, weapon, release)
-                        if point and clearPath(origin.Position, part.Position, character)
-                            and clearPath(origin.Position, point, character, true) then
+                        if part then
                             local score = distance
                             if manual and camera then
                                 local screen, visible
                                 if locked then screen, visible = camera:WorldToViewportPoint(part.Position)
                                 else screen, visible = camera:WorldToScreenPoint(part.Position) end
-                                if not visible then break end
-                                score = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
-                                if score > Config.Combat.AimRadius then break end
+                                score = visible and (Vector2.new(screen.X, screen.Y) - cursor).Magnitude or math.huge
                             end
-                            if not bestScore or score < bestScore then
-                                bestScore = score
-                                best = {Player = player, Part = part, Position = point, Distance = distance, Origin = origin}
+                            if (not manual or score <= Config.Combat.AimRadius) and (not bestScore or score < bestScore)
+                                and clearPath(origin.Position, part.Position, character) then
+                                local point = aimAt(player, part, origin.Position, weapon, release)
+                                if point and clearPath(origin.Position, point, character, true) then
+                                    bestScore = score
+                                    best = {Player = player, Part = part, Position = point, Distance = distance, Origin = origin}
+                                    break
+                                end
                             end
-                            break
                         end
                     end
                 end
@@ -1494,7 +1573,7 @@ end
 local nextCombat = 0
 local function combatTick(now)
     if now < nextCombat or attackBusy then return end
-    nextCombat = now + 0.08
+    nextCombat = now + 1 / 60
     if Config.Combat.AutoShoot then attack("Gun", false) end
     if Config.Combat.AutoThrow then attack("Knife", false) end
 end
@@ -2374,7 +2453,7 @@ _G.MM2 = {
     AutoDodge = setAutoDodge,
     Config = Config,
     Refresh = refreshPlayerData,
-    Build = "2.8",
+    Build = "2.9",
     State = State,
     Actions = {
         ToggleAutoShoot = function() return toggleAutomatic("Gun") end,
@@ -2383,7 +2462,8 @@ _G.MM2 = {
         Shoot = function() return attack("Gun", true) end,
     },
     Helpers = {AllowedTarget = allowedTarget, InterceptTime = interceptTime, ClosestPass = closestPass,
-        EstimateMotion = estimateMotion, PredictPosition = predictPosition, KnifeIntercept = knifeIntercept, SmoothLead = smoothLead,
+        EstimateMotion = estimateMotion, PredictPosition = predictPosition, ConstrainedPosition = constrainedPosition,
+        KnifeIntercept = knifeIntercept, SmoothLead = smoothLead,
         BlendDodge = blendDodge, DodgeClearance = dodgeClearance, TeamRelation = teamRelation,
         GetMode = getMode, GetTeam = getTeam, IsEnemy = isEnemy, PlayerColor = playerColor},
     Preview = function(weapon)
