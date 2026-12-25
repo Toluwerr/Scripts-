@@ -1,5 +1,7 @@
 # RoChess Advisor
 
+Version 1.1 adds an Engine selector: Stockfish or Game engine. Touch devices without a hardware keyboard default to Game engine, using RoChess Vortex and its built-in local fallback without the Windows helper. Native strength uses the game's bot profiles and its current maximum rating 2800; Stockfish keeps its separate UCI strength controls. Native arrows, active-match gating and legal/stale-result checks apply to both providers. 25 source-loaded lifecycle/adapter checks passed, plus live legal opening and custom-position recommendations.
+
 Runs the latest official stable Stockfish on each user's Windows computer. Stockfish 19 is the latest stable release verified on December 25, 2026. The helper checks GitHub's official latest-release endpoint on launch rather than pinning the engine version. Engine archives are checked against the release's SHA-256 digest. Official Stockfish license and source information remain in its extracted distribution.
 
 ## Setup for each user
