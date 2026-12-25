@@ -6,14 +6,19 @@ local RunService = game:GetService("RunService")
 local Http = game:GetService("HttpService")
 local Storage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
+local Input = game:GetService("UserInputService")
 local appModule: any = Storage:WaitForChild("ChessClient"):WaitForChild("App")
 local engineModule: any = Storage:WaitForChild("Chess"):WaitForChild("Engine")
 local appLoaded, App = pcall(require, appModule)
 local engineLoaded, ChessEngine = pcall(require, engineModule)
 assert(appLoaded, App)
 assert(engineLoaded, ChessEngine)
+local GameBot = require(Storage.Chess:WaitForChild("VortexBot"))
+local GameConfig = require(Storage.Chess:WaitForChild("Config"))
+local gameMax = 100
+for _, bot in ipairs(GameConfig.BOTS) do gameMax = math.max(gameMax, bot.rating or 0) end
 local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
-local Config = {Enabled = true, Full = true, Elo = 3190, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
+local Config = {Enabled = true, Provider = Input.TouchEnabled and not Input.KeyboardEnabled and "Game engine" or "Stockfish", Full = true, Elo = 3190, GameElo = gameMax, GameFull = true, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
 local settingsPath = "rochess-advisor.json"
 local setupCommand = "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Install.ps1'))) -AutoStart"
 if not saved and type(readfile) == "function" and type(isfile) == "function" then
@@ -25,6 +30,8 @@ if type(saved) == "table" then
 end
 Config.Elo = math.clamp(Config.Elo, 100, 10000)
 Config.ThinkTime = math.clamp(Config.ThinkTime, 100, 3000)
+if Config.Provider ~= "Stockfish" and Config.Provider ~= "Game engine" then Config.Provider = "Game engine" end
+Config.GameElo = math.clamp(Config.GameElo, 100, gameMax)
 local function save()
     if type(writefile) == "function" then pcall(function() writefile(settingsPath, Http:JSONEncode(Config)) end) end
 end
@@ -35,6 +42,7 @@ local connections = {}
 local arrowKey = "stockfish-advisor"
 local draw
 local Window
+local updateStrength
 local function text(control, value)
     if not Running then return end
     if type(setthreadidentity) == "function" then setthreadidentity(8) end
@@ -80,12 +88,12 @@ local function connectHelper()
     if type(data.elo) == "table" and type(data.elo.min) == "number" and type(data.elo.max) == "number" then
         State.EloMin, State.EloMax = data.elo.min, data.elo.max
         Config.Elo = math.clamp(Config.Elo, State.EloMin, State.EloMax)
-        if controls.Elo then
+        if controls.Elo and Config.Provider == "Stockfish" then
             controls.Elo:SetRange(State.EloMin, State.EloMax + 10)
             controls.Elo:Set(Config.Full and State.EloMax + 10 or Config.Elo)
         end
     end
-    text("Engine", data.name)
+    if Config.Provider == "Stockfish" then text("Engine", data.name) end
     State.UpdateWarning = data.warning
 end
 local function snapshot()
@@ -94,7 +102,7 @@ local function snapshot()
     if not session or not board or not board.frame or not board.frame.Parent then return nil, "Open a board" end
     if session.kind ~= "bot" and session.kind ~= "online" then return nil, "Start a match" end
     if session.over then return nil, "Match finished" end
-    if session.variant and session.variant ~= "standard" and session.variant ~= "chess960" then return nil, "Variant unsupported by Stockfish" end
+    if session.variant and session.variant ~= "standard" and session.variant ~= "chess960" then return nil, "Variant unsupported by selected engine" end
     if session.summonPly or session.summons and next(session.summons) then return nil, "Modified position unsupported" end
     local ply = tonumber(session.viewPly) or #(session.ucis or {})
     local engine = session:engineAt(ply)
@@ -115,6 +123,22 @@ end
 local function formatMove(move)
     if type(move) ~= "string" then return "No legal move" end
     return move:sub(1, 2) .. " → " .. move:sub(3, 4) .. (#move == 5 and " = " .. move:sub(5, 5):upper() or "")
+end
+local function analyzeGame(item, generation)
+    local rating = Config.GameFull and gameMax or Config.GameElo
+    local closest, delta
+    for _, bot in ipairs(GameConfig.BOTS) do
+        local difference = math.abs((bot.rating or 0) - rating)
+        if not delta or difference < delta then closest, delta = bot, difference end
+    end
+    local persona = table.clone(closest or {})
+    persona.rating, persona.time = rating, Config.ThinkTime / 1000
+    if Config.GameFull then persona.noise, persona.blunder, persona.depth = 0, 0, 20 end
+    local uci, info = GameBot.think(item.StartFen, item.Moves, persona, {slice = .004, cancelled = function()
+        return not Running or State.Generation ~= generation or Config.Provider ~= "Game engine"
+    end})
+    info = type(info) == "table" and info or {}
+    return {fen = item.Fen, move = uci, pv = uci and {uci} or {}, depth = info.depth, score = type(info.score) == "number" and {type = "cp", value = info.score} or nil}
 end
 local function accept(result, item, generation)
     if not Running or State.Generation ~= generation or State.Snapshot ~= item or result.fen ~= item.Fen then State.Discarded += 1; return end
@@ -168,17 +192,37 @@ local advisor = Window:Tab("Advisor", "lightbulb")
 advisor:SetColumns(2)
 local strength, move = advisor:Section("Engine"), advisor:Section("Move")
 strength:Toggle({Text = "Advisor", Value = Config.Enabled, Callback = function(value) Config.Enabled = value; changed() end})
+controls.Provider = strength:Dropdown({Text = "Engine", Options = {"Stockfish", "Game engine"}, Value = Config.Provider, Callback = function(value)
+    Config.Provider = value
+    State.RetryAt = 0
+    changed()
+    if updateStrength then updateStrength() end
+end})
 controls.Elo = strength:Slider({Text = "Elo", Min = State.EloMin, Max = State.EloMax + 10, Step = 10, Value = Config.Full and State.EloMax + 10 or Config.Elo,
-    Format = function(value) return value > State.EloMax and "Max" or tostring(value) end,
-    Callback = function(value) Config.Full = value > State.EloMax; if not Config.Full then Config.Elo = value end; changed() end})
+    Format = function(value) return value > (Config.Provider == "Game engine" and gameMax or State.EloMax) and "Max" or tostring(value) end,
+    Callback = function(value)
+        if Config.Provider == "Game engine" then Config.GameFull = value > gameMax; if not Config.GameFull then Config.GameElo = value end
+        else Config.Full = value > State.EloMax; if not Config.Full then Config.Elo = value end end
+        changed()
+    end})
 strength:Paragraph("Max uses full engine strength.")
 strength:Slider({Text = "Think time", Min = 100, Max = 3000, Step = 100, Value = Config.ThinkTime, Suffix = " ms", Callback = function(value) Config.ThinkTime = value; changed() end})
 controls.Engine = strength:Paragraph("Stockfish helper")
 controls.Status = strength:Paragraph("Connecting")
-strength:Button({Text = "Reconnect", Callback = function() State.Connected = false; State.RetryAt = 0; invalidate() end})
-strength:Button({Text = "Copy setup command", Callback = function()
+controls.Reconnect = strength:Button({Text = "Reconnect", Callback = function() State.Connected = false; State.RetryAt = 0; invalidate() end})
+controls.Setup = strength:Button({Text = "Copy setup command", Callback = function()
     if type(setclipboard) == "function" then setclipboard(setupCommand); status("Setup command copied") end
 end})
+updateStrength = function()
+    local builtin = Config.Provider == "Game engine"
+    controls.Elo:SetRange(builtin and 100 or State.EloMin, (builtin and gameMax or State.EloMax) + 10)
+    controls.Elo:Set(builtin and (Config.GameFull and gameMax + 10 or Config.GameElo) or (Config.Full and State.EloMax + 10 or Config.Elo))
+    controls.Reconnect:SetVisible(not builtin)
+    controls.Setup:SetVisible(not builtin)
+    text("Engine", builtin and "Vortex | Game engine" or State.Engine or "Stockfish helper")
+    status(builtin and "Waiting for a position" or "Connecting")
+end
+updateStrength()
 controls.Move = move:Paragraph("Waiting for a position")
 controls.Evaluation = move:Paragraph("—")
 move:Toggle({Text = "Move arrow", Value = Config.Arrows, Callback = function(value) Config.Arrows = value; save(); draw() end})
@@ -293,7 +337,7 @@ connections[#connections + 1] = RunService.Heartbeat:Connect(function()
     local ok, item, reason = pcall(snapshot)
     if not ok then State.LastError = tostring(item); if State.Key then invalidate() end; status("Waiting for board"); return end
     if not item then if State.Key then invalidate() end; status(reason); return end
-    local key = item.Fen .. "|" .. tostring(item.Session) .. "|" .. item.Ply .. "|" .. tostring(Config.Full) .. "|" .. Config.Elo .. "|" .. Config.ThinkTime
+    local key = item.Fen .. "|" .. tostring(item.Session) .. "|" .. item.Ply .. "|" .. Config.Provider .. "|" .. tostring(Config.Full) .. "|" .. Config.Elo .. "|" .. tostring(Config.GameFull) .. "|" .. Config.GameElo .. "|" .. Config.ThinkTime
     if key ~= State.Key then
         invalidate()
         State.Key, State.Snapshot = key, item
@@ -307,28 +351,32 @@ connections[#connections + 1] = RunService.Heartbeat:Connect(function()
 end)
 task.spawn(function()
     while Running do
-        if not State.Connected and os.clock() >= (State.RetryAt or 0) then
+        if Config.Provider == "Stockfish" and not State.Connected and os.clock() >= (State.RetryAt or 0) then
             local ok, err = pcall(connectHelper)
             if not ok then State.RetryAt = os.clock() + 5; State.LastError = tostring(err); status("Start the Stockfish helper") end
         end
-        if Running and Config.Enabled and State.Connected and State.Pending then
+        if Running and Config.Enabled and (Config.Provider == "Game engine" or State.Connected) and State.Pending then
             local pending = State.Pending
             State.Pending = nil
             local item = pending.Item
             status("Calculating")
             State.Requests += 1
-            local ok, result = pcall(call, "/analyze", {fen = item.Fen, startFen = item.StartFen, moves = item.Moves, full = Config.Full, elo = Config.Elo, milliseconds = Config.ThinkTime, chess960 = item.Chess960})
+            local builtin = Config.Provider == "Game engine"
+            local ok, result
+            if builtin then ok, result = pcall(analyzeGame, item, pending.Generation)
+            else ok, result = pcall(call, "/analyze", {fen = item.Fen, startFen = item.StartFen, moves = item.Moves, full = Config.Full, elo = Config.Elo, milliseconds = Config.ThinkTime, chess960 = item.Chess960}) end
             if ok then
                 local applied, err = pcall(accept, result, item, pending.Generation)
                 if not applied then State.Errors += 1; State.LastError = tostring(err); status("Position unavailable") end
-            elseif Running then
+            elseif Running and State.Generation == pending.Generation then
                 State.LastError = tostring(result)
                 State.Connected, State.RetryAt = false, os.clock() + 3
                 invalidate()
-                status("Helper disconnected")
+                status(builtin and "Game engine unavailable" or "Helper disconnected")
             end
         end
         task.wait(.1)
     end
 end)
-_G.RoChessAdvisor = {Build = "1.0", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove}, Controls = controls}
+_G.RoChessAdvisor = {Build = "1.1", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame}, Controls = controls}
+
