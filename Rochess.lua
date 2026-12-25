@@ -1,0 +1,330 @@
+local previous = _G.RoChessAdvisor
+local saved = previous and previous.Config
+if previous and previous.Unload then pcall(previous.Unload) end
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Http = game:GetService("HttpService")
+local Storage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+local appModule: any = Storage:WaitForChild("ChessClient"):WaitForChild("App")
+local engineModule: any = Storage:WaitForChild("Chess"):WaitForChild("Engine")
+local appLoaded, App = pcall(require, appModule)
+local engineLoaded, ChessEngine = pcall(require, engineModule)
+assert(appLoaded, App)
+assert(engineLoaded, ChessEngine)
+local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
+local Config = {Enabled = true, Full = true, Elo = 3190, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
+local settingsPath = "rochess-advisor.json"
+if not saved and type(readfile) == "function" and type(isfile) == "function" then
+    local ok, value = pcall(function() if isfile(settingsPath) then return Http:JSONDecode(readfile(settingsPath)) end; return nil end)
+    if ok then saved = value end
+end
+if type(saved) == "table" then
+    for key, value in pairs(Config) do if type(saved[key]) == type(value) then Config[key] = saved[key] end end
+end
+Config.Elo = math.clamp(Config.Elo, 100, 10000)
+Config.ThinkTime = math.clamp(Config.ThinkTime, 100, 3000)
+local function save()
+    if type(writefile) == "function" then pcall(function() writefile(settingsPath, Http:JSONEncode(Config)) end) end
+end
+local Running = true
+local State: {[string]: any} = {Generation = 0, Connected = false, EloMin = 1320, EloMax = 3190, Status = "Connecting", Requests = 0, Discarded = 0, Errors = 0}
+local controls = {}
+local connections = {}
+local arrowKey = "stockfish-advisor"
+local draw
+local Window
+local function text(control, value)
+    if not Running then return end
+    if type(setthreadidentity) == "function" then setthreadidentity(8) end
+    if controls[control] then controls[control]:Set(value) end
+end
+local function status(value)
+    if State.Status ~= value then State.Status = value; text("Status", value) end
+end
+local function hide()
+    local board = State.ArrowBoard
+    if board and board.arrows and board.arrows[arrowKey] then pcall(board.setArrow, board, arrowKey, nil) end
+    State.ArrowBoard, State.Arrow = nil, nil
+end
+local function invalidate()
+    State.Generation += 1
+    State.Result = nil
+    State.Pending = nil
+    State.Key = nil
+    hide()
+end
+local function changed() invalidate(); save() end
+local function call(endpoint, payload)
+    local send = request or http_request
+    if type(send) ~= "function" then error("Executor HTTP requests are unavailable") end
+    local options = {Url = "http://127.0.0.1:24819" .. endpoint, Method = payload and "POST" or "GET", Headers = {}}
+    if payload then
+        options.Headers["Content-Type"] = "application/json"
+        options.Headers.Authorization = "Bearer " .. tostring(State.Token)
+        options.Body = Http:JSONEncode(payload)
+    end
+    local response = send(options)
+    if type(response) ~= "table" or type(response.Body) ~= "string" then error("Helper did not respond") end
+    local decoded = Http:JSONDecode(response.Body)
+    if tonumber(response.StatusCode) ~= 200 then error(type(decoded) == "table" and decoded.error or "Helper request failed") end
+    return decoded
+end
+local function connectHelper()
+    local data = call("/health")
+    if not Running then return end
+    assert(type(data.name) == "string" and data.name:match("^Stockfish ") and type(data.token) == "string", "Unexpected helper response")
+    State.Token, State.Engine, State.Connected = data.token, data.name, true
+    State.LastError = nil
+    if type(data.elo) == "table" and type(data.elo.min) == "number" and type(data.elo.max) == "number" then
+        State.EloMin, State.EloMax = data.elo.min, data.elo.max
+        Config.Elo = math.clamp(Config.Elo, State.EloMin, State.EloMax)
+        if controls.Elo then
+            controls.Elo:SetRange(State.EloMin, State.EloMax + 10)
+            controls.Elo:Set(Config.Full and State.EloMax + 10 or Config.Elo)
+        end
+    end
+    text("Engine", data.name)
+    State.UpdateWarning = data.warning
+end
+local function snapshot()
+    local session = App.session
+    local board = App.board
+    if not session or not board or not board.frame or not board.frame.Parent then return nil, "Open a board" end
+    if session.kind ~= "bot" and session.kind ~= "online" then return nil, "Start a match" end
+    if session.over then return nil, "Match finished" end
+    if session.variant and session.variant ~= "standard" and session.variant ~= "chess960" then return nil, "Variant unsupported by Stockfish" end
+    if session.summonPly or session.summons and next(session.summons) then return nil, "Modified position unsupported" end
+    local ply = tonumber(session.viewPly) or #(session.ucis or {})
+    local engine = session:engineAt(ply)
+    local fen = engine:getFen()
+    local turn = fen:match(" ([wb]) ")
+    local reviewing = ply < #(session.ucis or {})
+    if Config.YourTurn and not reviewing then
+        local own = session.myColor
+        if own and (turn == "w" and own ~= 1 or turn == "b" and own ~= -1) then return nil, "Waiting for your turn" end
+    end
+    local moves = {}
+    local startFen = session.startFen or engine.startFen
+    if type(startFen) == "string" and not session.summonPly then
+        for index = 1, math.min(ply, #(session.ucis or {})) do moves[index] = session.ucis[index] end
+    end
+    return {Session = session, Board = board, Engine = engine, Fen = fen, StartFen = type(startFen) == "string" and startFen or fen, Moves = moves, Ply = ply, Chess960 = session.variant == "chess960"}
+end
+local function formatMove(move)
+    if type(move) ~= "string" then return "No legal move" end
+    return move:sub(1, 2) .. " → " .. move:sub(3, 4) .. (#move == 5 and " = " .. move:sub(5, 5):upper() or "")
+end
+local function accept(result, item, generation)
+    if not Running or State.Generation ~= generation or State.Snapshot ~= item or result.fen ~= item.Fen then State.Discarded += 1; return end
+    local current = snapshot()
+    if not current or current.Session ~= item.Session or current.Fen ~= item.Fen or current.Ply ~= item.Ply then State.Discarded += 1; return end
+    if result.move and not item.Engine:moveFromUci(result.move) then
+        State.LastError = "Engine recommendation was not legal in the displayed position"
+        State.Errors += 1
+        status("Position changed; refreshing")
+        invalidate()
+        return
+    end
+    State.Result = result
+    State.ResultSnapshot = item
+    text("Move", formatMove(result.move))
+    local evaluation = "—"
+    if result.score then
+        local side = item.Fen:match(" ([wb]) ") == "w" and 1 or -1
+        local value = result.score.value * side
+        evaluation = result.score.type == "mate" and "Mate " .. tostring(value) or string.format("%+.2f", value / 100)
+    end
+    text("Evaluation", evaluation .. (result.depth and " | Depth " .. result.depth or ""))
+    text("Line", Config.Variation and table.concat(result.pv or {}, "  ") or "")
+    status(result.move and "Ready" or "No legal moves")
+    if draw then draw() end
+end
+local function visible(frame)
+    local item = frame
+    while item do
+        if item:IsA("GuiObject") and not item.Visible then return false end
+        if item:IsA("ScreenGui") and not item.Enabled then return false end
+        item = item.Parent
+    end
+    return true
+end
+draw = function()
+    local result, item = State.Result, State.ResultSnapshot
+    if not Config.Enabled or not Config.Arrows or not result or not result.move or not item or App.board ~= item.Board or not visible(item.Board.frame) then hide(); return end
+    local board = item.Board
+    local from = ChessEngine.algToIndex64(result.move:sub(1, 2))
+    local to = ChessEngine.algToIndex64(result.move:sub(3, 4))
+    local entry = board.arrows and board.arrows[arrowKey]
+    if State.ArrowBoard == board and entry and entry.from == from and entry.to == to then return end
+    hide()
+    board:setArrow(arrowKey, from, to, Color3.fromRGB(150, 190, 70), .15)
+    State.ArrowBoard = board
+    State.Arrow = {From = from, To = to, Move = result.move, Native = true}
+end
+Window = Reborn:CreateWindow({Title = "RoChess", Size = Vector2.new(510, 365), AutoScale = true, ToggleKey = "Right Shift"})
+local advisor = Window:Tab("Advisor", "lightbulb")
+advisor:SetColumns(2)
+local strength, move = advisor:Section("Engine"), advisor:Section("Move")
+strength:Toggle({Text = "Advisor", Value = Config.Enabled, Callback = function(value) Config.Enabled = value; changed() end})
+controls.Elo = strength:Slider({Text = "Elo", Min = State.EloMin, Max = State.EloMax + 10, Step = 10, Value = Config.Full and State.EloMax + 10 or Config.Elo,
+    Format = function(value) return value > State.EloMax and "Max" or tostring(value) end,
+    Callback = function(value) Config.Full = value > State.EloMax; if not Config.Full then Config.Elo = value end; changed() end})
+strength:Paragraph("Max uses full engine strength.")
+strength:Slider({Text = "Think time", Min = 100, Max = 3000, Step = 100, Value = Config.ThinkTime, Suffix = " ms", Callback = function(value) Config.ThinkTime = value; changed() end})
+controls.Engine = strength:Paragraph("Stockfish helper")
+controls.Status = strength:Paragraph("Connecting")
+strength:Button({Text = "Reconnect", Callback = function() State.Connected = false; State.RetryAt = 0; invalidate() end})
+controls.Move = move:Paragraph("Waiting for a position")
+controls.Evaluation = move:Paragraph("—")
+move:Toggle({Text = "Move arrow", Value = Config.Arrows, Callback = function(value) Config.Arrows = value; save(); draw() end})
+move:Toggle({Text = "Your turn only", Value = Config.YourTurn, Callback = function(value) Config.YourTurn = value; changed() end})
+move:Toggle({Text = "Show line", Value = Config.Variation, Callback = function(value) Config.Variation = value; save(); text("Line", value and State.Result and table.concat(State.Result.pv or {}, "  ") or "") end})
+controls.Line = move:Paragraph("")
+local function unload()
+    if not Running then return end
+    Running = false
+    invalidate()
+    save()
+    for _, connection in ipairs(connections) do connection:Disconnect() end
+    Reborn:Unload()
+    if _G.RoChessAdvisor and _G.RoChessAdvisor.Config == Config then _G.RoChessAdvisor = nil end
+end
+local function background(owner, profile)
+    local Http = game:GetService("HttpService")
+    local path = "reborn-backgrounds/" .. profile .. ".json"
+    local preferences = {Source = "", Blur = 0, Dim = .2, Opacity = 1}
+    local function bounded(value, fallback, low, high)
+        local number = tonumber(value)
+        if not number or number ~= number or math.abs(number) == math.huge then return fallback end
+        return math.clamp(number, low, high)
+    end
+    if type(readfile) == "function" and type(isfile) == "function" then
+        local ok, stored = pcall(function()
+            if isfile(path) then return Http:JSONDecode(readfile(path)) end
+            return nil
+        end)
+        if ok and type(stored) == "table" then
+            if type(stored.Source) == "string" then preferences.Source = stored.Source end
+            preferences.Blur = bounded(stored.Blur, 0, 0, 10)
+            preferences.Dim = bounded(stored.Dim, .2, 0, .85)
+            preferences.Opacity = bounded(stored.Opacity, 1, 0, 1)
+        end
+    end
+    local function save()
+        if type(writefile) ~= "function" then return end
+        local ok, content = pcall(Http.JSONEncode, Http, preferences)
+        if not ok then return end
+        if type(isfolder) == "function" and type(makefolder) == "function" then
+            pcall(function()
+                if not isfolder("reborn-backgrounds") then makefolder("reborn-backgrounds") end
+            end)
+        end
+        pcall(writefile, path, content)
+    end
+    local appearance = owner:Tab("Background", "image")
+    appearance:SetColumns(2)
+    local media = appearance:Section("Source")
+    local display = appearance:Section("Display")
+    local errorText = display:Paragraph("")
+    errorText:SetVisible(false)
+    local controller = owner:SetBackground({})
+    local background = media:Background({
+        AllowUserChange = true,
+        Source = preferences.Source,
+        Images = preferences.Source ~= "" and {{Name = "Saved background", Source = preferences.Source}} or {},
+        Blur = preferences.Blur,
+        Dim = preferences.Dim,
+        Opacity = preferences.Opacity,
+        Fit = "Crop",
+        OnError = function(message)
+            errorText:Set(tostring(message))
+            errorText:SetVisible(true)
+        end,
+        Callback = function(source)
+            preferences.Source = type(source) == "string" and source or ""
+            local failure = controller:GetError()
+            errorText:SetVisible(failure ~= nil)
+            if failure then errorText:Set(tostring(failure)) end
+            save()
+        end,
+    })
+    local setBlur = controller.SetBlur
+    function controller:SetBlur(value)
+        local result = setBlur(self, value)
+        local amount = bounded(value, 0, 0, 10)
+        if preferences.Blur ~= amount then preferences.Blur = amount; save() end
+        return result
+    end
+    display:Slider({
+        Text = "Dim", Min = 0, Max = 85, Step = 1, Value = preferences.Dim * 100, Suffix = "%",
+        Callback = function(value)
+            preferences.Dim = bounded(value, 20, 0, 85) / 100
+            background:SetDim(preferences.Dim)
+            save()
+        end,
+    })
+    display:Slider({
+        Text = "Opacity", Min = 0, Max = 100, Step = 1, Value = preferences.Opacity * 100, Suffix = "%",
+        Callback = function(value)
+            preferences.Opacity = bounded(value, 100, 0, 100) / 100
+            background:SetOpacity(preferences.Opacity)
+            save()
+        end,
+    })
+    return background
+end
+background(Window, "Rochess")
+move:Button({Text = "Unload", Callback = unload})
+local nextSnapshot = 0
+connections[#connections + 1] = RunService.Heartbeat:Connect(function()
+    if not Running or os.clock() < nextSnapshot then return end
+    if type(setthreadidentity) == "function" then setthreadidentity(8) end
+    nextSnapshot = os.clock() + .1
+    if not Config.Enabled then
+        if State.Key then invalidate() end
+        status("Off")
+        return
+    end
+    local ok, item, reason = pcall(snapshot)
+    if not ok then State.LastError = tostring(item); if State.Key then invalidate() end; status("Waiting for board"); return end
+    if not item then if State.Key then invalidate() end; status(reason); return end
+    local key = item.Fen .. "|" .. tostring(item.Session) .. "|" .. item.Ply .. "|" .. tostring(Config.Full) .. "|" .. Config.Elo .. "|" .. Config.ThinkTime
+    if key ~= State.Key then
+        invalidate()
+        State.Key, State.Snapshot = key, item
+        State.Pending = {Item = item, Generation = State.Generation}
+        text("Move", "Calculating…")
+        text("Evaluation", "—")
+        text("Line", "")
+    end
+    local drawn, drawError = pcall(draw)
+    if not drawn then hide(); State.LastError = tostring(drawError); State.Errors += 1 end
+end)
+task.spawn(function()
+    while Running do
+        if not State.Connected and os.clock() >= (State.RetryAt or 0) then
+            local ok, err = pcall(connectHelper)
+            if not ok then State.RetryAt = os.clock() + 5; State.LastError = tostring(err); status("Start the Stockfish helper") end
+        end
+        if Running and Config.Enabled and State.Connected and State.Pending then
+            local pending = State.Pending
+            State.Pending = nil
+            local item = pending.Item
+            status("Calculating")
+            State.Requests += 1
+            local ok, result = pcall(call, "/analyze", {fen = item.Fen, startFen = item.StartFen, moves = item.Moves, full = Config.Full, elo = Config.Elo, milliseconds = Config.ThinkTime, chess960 = item.Chess960})
+            if ok then
+                local applied, err = pcall(accept, result, item, pending.Generation)
+                if not applied then State.Errors += 1; State.LastError = tostring(err); status("Position unavailable") end
+            elseif Running then
+                State.LastError = tostring(result)
+                State.Connected, State.RetryAt = false, os.clock() + 3
+                invalidate()
+                status("Helper disconnected")
+            end
+        end
+        task.wait(.1)
+    end
+end)
+_G.RoChessAdvisor = {Build = "1.0", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove}, Controls = controls}
