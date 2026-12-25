@@ -18,7 +18,7 @@ local GameConfig = require(Storage.Chess:WaitForChild("Config"))
 local gameMax = 100
 for _, bot in ipairs(GameConfig.BOTS) do gameMax = math.max(gameMax, bot.rating or 0) end
 local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
-local Config = {Enabled = true, AutoPlay = false, Provider = Input.TouchEnabled and not Input.KeyboardEnabled and "Game engine" or "Stockfish", Full = true, Elo = 3190, GameElo = gameMax, GameFull = true, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
+local Config = {Enabled = true, AutoPlay = false, Provider = Input.TouchEnabled and not Input.KeyboardEnabled and "Game engine" or "Stockfish", Full = true, Elo = 3190, GameElo = gameMax, GameFull = true, ThinkingMode = "Fixed", ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
 local settingsPath = "rochess-advisor.json"
 local setupCommand = "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Install.ps1'))) -AutoStart"
 local restartCommand = [=[& "$env:LOCALAPPDATA\RoChessAdvisor\Watch.ps1"]=]
@@ -31,6 +31,7 @@ if type(saved) == "table" then
 end
 Config.Elo = math.clamp(Config.Elo, 100, 10000)
 Config.ThinkTime = math.clamp(Config.ThinkTime, 100, 3000)
+if Config.ThinkingMode ~= "Adaptive" then Config.ThinkingMode = "Fixed" end
 if Config.Provider ~= "Stockfish" and Config.Provider ~= "Game engine" then Config.Provider = "Game engine" end
 Config.GameElo = math.clamp(Config.GameElo, 100, gameMax)
 local function save()
@@ -127,6 +128,43 @@ local function formatMove(move)
     if type(move) ~= "string" then return "No legal move" end
     return move:sub(1, 2) .. " → " .. move:sub(3, 4) .. (#move == 5 and " = " .. move:sub(5, 5):upper() or "")
 end
+local function thinkingTime(item, mode)
+    if (mode or Config.ThinkingMode) ~= "Adaptive" then return Config.ThinkTime end
+    local engine = item.Engine
+    local moves = engine:legalMoves()
+    local count = #moves
+    if count <= 1 then return 100 end
+    local tactical, promotions = 0, 0
+    for _, move in ipairs(moves) do
+        local _, to = ChessEngine.moveSquares64(move)
+        local promotion = ChessEngine.movePromo(move)
+        local capture = engine:pieceAt(to) ~= 0 or ChessEngine.moveFlag(move) == ChessEngine.F_EP
+        if capture or promotion ~= 0 then tactical += 1 end
+        if promotion ~= 0 then promotions += 1 end
+    end
+    local board = item.Fen:match("^([^ ]+)") or ""
+    local _, pieces = board:gsub("[prnbqkPRNBQK]", "")
+    local budget = 250 + math.min(count, 50) * 22 + pieces * 12 + tactical / count * 1000
+    if engine:inCheck() then budget += 600 end
+    if promotions > 0 then budget += 300 end
+    if pieces <= 8 then budget *= 1.25 end
+    local session = item.Session
+    local side = item.Fen:match(" ([wb]) ") == "w" and 1 or -1
+    local remaining = session and session.clocks and tonumber(session.clocks[side])
+    if remaining and remaining == remaining and remaining < math.huge and item.Ply == #(session.ucis or {}) then
+        if session.kind == "online" and type(session.turnStart) == "number" and type(App.serverNow) == "function" then
+            local ok, now = pcall(App.serverNow)
+            if ok and type(now) == "number" then remaining -= math.max(0, now - session.turnStart) * 1000 end
+        end
+        local reserve = 250 + math.clamp(State.TransportMs or 0, 0, 2000)
+        local available = math.max(0, remaining - reserve)
+        local increment = math.max(0, tonumber(session.tc and session.tc.inc) or 0) * 1000
+        local movesLeft = math.clamp(32 - math.floor((item.Ply or 0) / 3), 12, 32)
+        local allowance = math.min(available / movesLeft + increment * .65, available * .45)
+        budget = math.min(budget, math.max(100, allowance))
+    end
+    return math.clamp(math.floor(budget / 50) * 50, 100, 3000)
+end
 local function analyzeGame(item, generation)
     local rating = Config.GameFull and gameMax or Config.GameElo
     local closest, delta
@@ -135,7 +173,7 @@ local function analyzeGame(item, generation)
         if not delta or difference < delta then closest, delta = bot, difference end
     end
     local persona = table.clone(closest or {})
-    persona.rating, persona.time = rating, Config.ThinkTime / 1000
+    persona.rating, persona.time = rating, (item.ThinkTime or Config.ThinkTime) / 1000
     if Config.GameFull then persona.noise, persona.blunder, persona.depth = 0, 0, 20 end
     local uci, info = GameBot.think(item.StartFen, item.Moves, persona, {slice = .004, cancelled = function()
         return not Running or State.Generation ~= generation or Config.Provider ~= "Game engine"
@@ -228,10 +266,16 @@ end
 Window = Reborn:CreateWindow({Title = "RoChess", Size = Vector2.new(510, 365), AutoScale = true, ToggleKey = "Right Shift"})
 local advisor = Window:Tab("Advisor", "lightbulb")
 advisor:SetColumns(2)
+local main = advisor:Section("Main")
 local strength, move = advisor:Section("Engine"), advisor:Section("Move")
-controls.Enabled = strength:Toggle({Text = "Advisor", Value = Config.Enabled, Callback = function(value)
+controls.Enabled = main:Toggle({Text = "Advisor", Value = Config.Enabled, Callback = function(value)
     Config.Enabled = value
     if not value then Config.AutoPlay = false; if controls.AutoPlay then controls.AutoPlay:Set(false) end end
+    changed()
+end})
+controls.AutoPlay = main:Toggle({Text = "Auto play", Value = Config.AutoPlay, Callback = function(value)
+    Config.AutoPlay = value
+    if value then Config.Enabled = true; controls.Enabled:Set(true) end
     changed()
 end})
 controls.Provider = strength:Dropdown({Text = "Engine", Options = {"Stockfish", "Game engine"}, Value = Config.Provider, Callback = function(value)
@@ -248,7 +292,16 @@ controls.Elo = strength:Slider({Text = "Elo", Min = State.EloMin, Max = State.El
         changed()
     end})
 strength:Paragraph("Max uses full engine strength.")
-strength:Slider({Text = "Think time", Min = 100, Max = 3000, Step = 100, Value = Config.ThinkTime, Suffix = " ms", Callback = function(value) Config.ThinkTime = value; changed() end})
+controls.Thinking = strength:Dropdown({Text = "Thinking", Options = {"Fixed", "Adaptive"}, Value = Config.ThinkingMode, Callback = function(value)
+    Config.ThinkingMode = value
+    if controls.FixedTime then controls.FixedTime:SetVisible(value == "Fixed") end
+    if controls.Budget then controls.Budget:SetVisible(value == "Adaptive") end
+    changed()
+end})
+controls.FixedTime = strength:Slider({Text = "Think time", Min = 100, Max = 3000, Step = 100, Value = Config.ThinkTime, Suffix = " ms", Callback = function(value) Config.ThinkTime = value; changed() end})
+controls.FixedTime:SetVisible(Config.ThinkingMode == "Fixed")
+controls.Budget = strength:Paragraph("Think time | Automatic")
+controls.Budget:SetVisible(Config.ThinkingMode == "Adaptive")
 controls.Engine = strength:Paragraph("Stockfish helper")
 controls.Status = strength:Paragraph("Connecting")
 controls.Reconnect = strength:Button({Text = "Reconnect", Callback = function() State.Connected = false; State.LastError = nil; State.RetryAt = 0; invalidate(); status("Reconnecting to Stockfish") end})
@@ -282,11 +335,6 @@ controls.Move = move:Paragraph("Waiting for a position")
 controls.Evaluation = move:Paragraph("—")
 move:Toggle({Text = "Move arrow", Value = Config.Arrows, Callback = function(value) Config.Arrows = value; save(); draw() end})
 move:Toggle({Text = "Your turn only", Value = Config.YourTurn, Callback = function(value) Config.YourTurn = value; changed() end})
-controls.AutoPlay = move:Toggle({Text = "Auto play", Value = Config.AutoPlay, Callback = function(value)
-    Config.AutoPlay = value
-    if value then Config.Enabled = true; controls.Enabled:Set(true) end
-    changed()
-end})
 move:Toggle({Text = "Show line", Value = Config.Variation, Callback = function(value) Config.Variation = value; save(); text("Line", value and State.Result and table.concat(State.Result.pv or {}, "  ") or "") end})
 controls.Line = move:Paragraph("")
 local function unload()
@@ -397,7 +445,7 @@ connections[#connections + 1] = RunService.Heartbeat:Connect(function()
     local ok, item, reason = pcall(snapshot)
     if not ok then State.LastError = tostring(item); if State.Key then invalidate() end; status("Waiting for board"); return end
     if not item then if State.Key then invalidate() end; status(reason); return end
-    local key = item.Fen .. "|" .. tostring(item.Session) .. "|" .. item.Ply .. "|" .. Config.Provider .. "|" .. tostring(Config.Full) .. "|" .. Config.Elo .. "|" .. tostring(Config.GameFull) .. "|" .. Config.GameElo .. "|" .. Config.ThinkTime
+    local key = item.Fen .. "|" .. tostring(item.Session) .. "|" .. item.Ply .. "|" .. Config.Provider .. "|" .. tostring(Config.Full) .. "|" .. Config.Elo .. "|" .. tostring(Config.GameFull) .. "|" .. Config.GameElo .. "|" .. Config.ThinkingMode .. "|" .. Config.ThinkTime
     if key ~= State.Key then
         invalidate()
         State.Key, State.Snapshot = key, item
@@ -423,10 +471,17 @@ task.spawn(function()
             local item = pending.Item
             status("Calculating")
             State.Requests += 1
+            local timed, budget = pcall(thinkingTime, item)
+            item.ThinkTime = timed and budget or Config.ThinkTime
+            if not timed then State.LastError = tostring(budget); State.Errors += 1 end
+            State.ThinkTimeUsed = item.ThinkTime
+            text("Budget", "Think time | " .. tostring(item.ThinkTime) .. " ms")
             local builtin = Config.Provider == "Game engine"
             local ok, result
+            local started = os.clock()
             if builtin then ok, result = pcall(analyzeGame, item, pending.Generation)
-            else ok, result = pcall(call, "/analyze", {fen = item.Fen, startFen = item.StartFen, moves = item.Moves, full = Config.Full, elo = Config.Elo, milliseconds = Config.ThinkTime, chess960 = item.Chess960}) end
+            else ok, result = pcall(call, "/analyze", {fen = item.Fen, startFen = item.StartFen, moves = item.Moves, full = Config.Full, elo = Config.Elo, milliseconds = item.ThinkTime, chess960 = item.Chess960}) end
+            if ok then State.TransportMs = math.clamp((State.TransportMs or 0) * .8 + math.max(0, (os.clock() - started) * 1000 - item.ThinkTime) * .2, 0, 2000) end
             if ok then
                 local applied, err = pcall(accept, result, item, pending.Generation)
                 if not applied then State.Errors += 1; State.LastError = tostring(err); status("Position unavailable") end
@@ -440,5 +495,5 @@ task.spawn(function()
         task.wait(.1)
     end
 end)
-_G.RoChessAdvisor = {Build = "1.3", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame, AutoPlay = autoPlay}, Controls = controls}
+_G.RoChessAdvisor = {Build = "1.4", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame, AutoPlay = autoPlay, ThinkingTime = thinkingTime}, Controls = controls}
 
