@@ -21,6 +21,8 @@ local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwe
 local Config = {Enabled = true, Provider = Input.TouchEnabled and not Input.KeyboardEnabled and "Game engine" or "Stockfish", Full = true, Elo = 3190, GameElo = gameMax, GameFull = true, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
 local settingsPath = "rochess-advisor.json"
 local setupCommand = "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Install.ps1'))) -AutoStart"
+local restartCommand = [=[& "$env:LOCALAPPDATA\RoChessAdvisor\Watch.ps1"]=]
+local installerUrl = "https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Setup.vbs"
 if not saved and type(readfile) == "function" and type(isfile) == "function" then
     local ok, value = pcall(function() if isfile(settingsPath) then return Http:JSONDecode(readfile(settingsPath)) end; return nil end)
     if ok then saved = value end
@@ -75,7 +77,8 @@ local function call(endpoint, payload)
     end
     local response = send(options)
     if type(response) ~= "table" or type(response.Body) ~= "string" then error("Helper did not respond") end
-    local decoded = Http:JSONDecode(response.Body)
+    local parsed, decoded = pcall(Http.JSONDecode, Http, response.Body)
+    if not parsed then error("Stockfish helper unavailable. Open Instructions for setup or repair.", 0) end
     if tonumber(response.StatusCode) ~= 200 then error(type(decoded) == "table" and decoded.error or "Helper request failed") end
     return decoded
 end
@@ -83,6 +86,7 @@ local function connectHelper()
     local data = call("/health")
     if not Running then return end
     assert(type(data.name) == "string" and data.name:match("^Stockfish ") and type(data.token) == "string", "Unexpected helper response")
+    assert(data.ready ~= false, "Stockfish is restarting. The watcher will restore it.")
     State.Token, State.Engine, State.Connected = data.token, data.name, true
     State.LastError = nil
     if type(data.elo) == "table" and type(data.elo.min) == "number" and type(data.elo.max) == "number" then
@@ -209,10 +213,24 @@ strength:Paragraph("Max uses full engine strength.")
 strength:Slider({Text = "Think time", Min = 100, Max = 3000, Step = 100, Value = Config.ThinkTime, Suffix = " ms", Callback = function(value) Config.ThinkTime = value; changed() end})
 controls.Engine = strength:Paragraph("Stockfish helper")
 controls.Status = strength:Paragraph("Connecting")
-controls.Reconnect = strength:Button({Text = "Reconnect", Callback = function() State.Connected = false; State.RetryAt = 0; invalidate() end})
+controls.Reconnect = strength:Button({Text = "Reconnect", Callback = function() State.Connected = false; State.LastError = nil; State.RetryAt = 0; invalidate(); status("Reconnecting to Stockfish") end})
+controls.Reconnect:SetTooltip("Retry the helper connection now. Open Instructions for installation or restart steps.")
 controls.Setup = strength:Button({Text = "Copy setup command", Callback = function()
     if type(setclipboard) == "function" then setclipboard(setupCommand); status("Setup command copied") end
 end})
+local instructions = Window:Tab("Instructions", "book-open")
+instructions:SetColumns(2)
+local installHelp = instructions:Section("Set up Stockfish")
+installHelp:Paragraph("1. On your Windows PC, download Setup.vbs from the installer link and double-click it once. It downloads and starts the helper with PowerShell hidden. Administrator access is not needed.")
+installHelp:Button({Text = "Copy silent installer link", Callback = function() if type(setclipboard) == "function" then setclipboard(installerUrl); status("Installer link copied") end end})
+installHelp:Button({Text = "Copy setup command", Callback = function() if type(setclipboard) == "function" then setclipboard(setupCommand); status("Setup command copied") end end})
+installHelp:Paragraph("2. Allow a few minutes for the first download. Setup installs the engine and a background watcher that starts at Windows login and restarts the helper if it stops. Later script runs connect without opening PowerShell.")
+installHelp:Paragraph("3. In Advisor, select Stockfish and press Reconnect. Start a match; arrows appear on your turn. Keep the helper installed on the same PC running Roblox.")
+local repairHelp = instructions:Section("If Stockfish disconnects")
+repairHelp:Paragraph("The watcher normally reconnects automatically within a few seconds. Reconnect retries the connection immediately after the helper starts; it does not launch a Windows program.")
+repairHelp:Button({Text = "Copy restart command", Callback = function() if type(setclipboard) == "function" then setclipboard(restartCommand); status("Restart command copied") end end})
+repairHelp:Paragraph("Paste the restart command in PowerShell if the watcher was closed. If you installed an older helper, run the setup command once again to install the watcher. Existing engine downloads are reused.")
+repairHelp:Paragraph("Waiting for your turn or Start a match means no recommendation is due for the displayed position yet.")
 updateStrength = function()
     local builtin = Config.Provider == "Game engine"
     controls.Elo:SetRange(builtin and 100 or State.EloMin, (builtin and gameMax or State.EloMax) + 10)
@@ -353,7 +371,7 @@ task.spawn(function()
     while Running do
         if Config.Provider == "Stockfish" and not State.Connected and os.clock() >= (State.RetryAt or 0) then
             local ok, err = pcall(connectHelper)
-            if not ok then State.RetryAt = os.clock() + 5; State.LastError = tostring(err); status("Start the Stockfish helper") end
+            if not ok then State.RetryAt = os.clock() + 5; State.LastError = tostring(err); status("Stockfish offline | Instructions") end
         end
         if Running and Config.Enabled and (Config.Provider == "Game engine" or State.Connected) and State.Pending then
             local pending = State.Pending
@@ -378,4 +396,4 @@ task.spawn(function()
         task.wait(.1)
     end
 end)
-_G.RoChessAdvisor = {Build = "1.1", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame}, Controls = controls}
+_G.RoChessAdvisor = {Build = "1.2", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame}, Controls = controls}

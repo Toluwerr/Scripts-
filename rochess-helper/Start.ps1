@@ -5,6 +5,11 @@ $health = $null
 try {
     $health = Invoke-RestMethod -Uri 'http://127.0.0.1:24819/health' -TimeoutSec 2
 } catch {}
+if ($health -and $health.application -eq 'rochess-advisor' -and $health.ready -eq $false) {
+    Invoke-RestMethod -Uri 'http://127.0.0.1:24819/shutdown' -Method Post -Headers @{Authorization="Bearer $($health.token)"} -TimeoutSec 3 | Out-Null
+    Start-Sleep -Seconds 1
+    $health = $null
+}
 if ($health -and $health.name -like 'Stockfish*') {
     try {
         $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/official-stockfish/Stockfish/releases/latest' -Headers @{'User-Agent'='RoChess-Advisor'} -TimeoutSec 10

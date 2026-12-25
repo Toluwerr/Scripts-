@@ -115,7 +115,7 @@ export async function serve({ port = 24819, manifest } = {}) {
         const reply = (status, data) => { if (!res.destroyed) { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(data)); } };
         if (req.headers.origin || !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(req.socket.remoteAddress)) return reply(403, { error: 'Local executor requests only.' });
         if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return reply(403, { error: 'Invalid host.' });
-        if (req.method === 'GET' && req.url === '/health') return reply(200, { application: 'rochess-advisor', name: engine.name, tag: manifest.tag, elo: engine.options.UCI_Elo, fullStrength: true, token, warning: manifest.updateWarning || null });
+        if (req.method === 'GET' && req.url === '/health') return reply(200, { application: 'rochess-advisor', ready: !engine.dead, name: engine.name, tag: manifest.tag, elo: engine.options.UCI_Elo, fullStrength: true, token, warning: manifest.updateWarning || null });
         if (req.method === 'POST' && req.url === '/shutdown' && req.headers.authorization === `Bearer ${token}`) { reply(200, { stopped: true }); setImmediate(stop); return; }
         if (req.method !== 'POST' || req.url !== '/analyze') return reply(404, { error: 'Not found.' });
         if (req.headers.authorization !== `Bearer ${token}`) return reply(401, { error: 'Reconnect advisor to helper.' });

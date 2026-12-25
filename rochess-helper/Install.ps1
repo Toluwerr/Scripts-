@@ -21,7 +21,7 @@ New-Item -ItemType Directory -Path $unpack -Force | Out-Null
 & tar.exe -xf $archive -C $unpack
 if ($LASTEXITCODE -ne 0) { throw 'Helper extraction failed.' }
 $source = Join-Path $unpack 'rochess-helper'
-$required = @('Start.ps1','Start.cmd','bridge.mjs','install.mjs','README.md')
+$required = @('Start.ps1','Watch.ps1','Start.cmd','bridge.mjs','install.mjs','README.md')
 foreach ($name in $required) {
     $file = Join-Path $source $name
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Helper package is missing $name." }
@@ -35,16 +35,27 @@ if ($AutoStart) {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut((Join-Path $startupRoot 'RoChess Advisor.lnk'))
     $shortcut.TargetPath = (Get-Command powershell.exe).Source
-    $shortcut.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $installRoot 'Start.ps1') + '"'
+    $shortcut.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $installRoot 'Watch.ps1') + '" -Background'
     $shortcut.WorkingDirectory = $installRoot
     $shortcut.WindowStyle = 7
-    $shortcut.Description = 'Start the local Stockfish helper for RoChess'
+    $shortcut.Description = 'Keep the local Stockfish helper running for RoChess'
     $shortcut.Save()
     Write-Host 'The Stockfish helper will start automatically when you sign in to Windows.'
 }
 Write-Host "RoChess helper installed in $installRoot"
 if (-not $NoStart) {
-    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $installRoot 'Start.ps1')
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $installRoot 'Watch.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Helper startup failed. Run Start.cmd from the installation folder to see the error.' }
+    $deadline = (Get-Date).AddMinutes(5)
+    $ready = $false
+    do {
+        try {
+            $health = Invoke-RestMethod -Uri 'http://127.0.0.1:24819/health' -TimeoutSec 2
+            $ready = $health.application -eq 'rochess-advisor' -and $health.name -like 'Stockfish*' -and $health.ready -ne $false
+        } catch {}
+        if (-not $ready) { Start-Sleep -Milliseconds 500 }
+    } while (-not $ready -and (Get-Date) -lt $deadline)
+    if (-not $ready) { throw 'Helper startup timed out. Check helper-error.log and watcher.log in the installation folder.' }
+    Write-Host "$($health.name) is ready. Its watcher will restart it if it stops."
 }
 Write-Host 'Setup complete. Run the RoChess script in your executor.'
