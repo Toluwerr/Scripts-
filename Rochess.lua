@@ -22,7 +22,6 @@ local Config = {Enabled = true, Provider = Input.TouchEnabled and not Input.Keyb
 local settingsPath = "rochess-advisor.json"
 local setupCommand = "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Install.ps1'))) -AutoStart"
 local restartCommand = [=[& "$env:LOCALAPPDATA\RoChessAdvisor\Watch.ps1"]=]
-local installerUrl = "https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Setup.vbs"
 if not saved and type(readfile) == "function" and type(isfile) == "function" then
     local ok, value = pcall(function() if isfile(settingsPath) then return Http:JSONDecode(readfile(settingsPath)) end; return nil end)
     if ok then saved = value end
@@ -221,8 +220,7 @@ end})
 local instructions = Window:Tab("Instructions", "book-open")
 instructions:SetColumns(2)
 local installHelp = instructions:Section("Set up Stockfish")
-installHelp:Paragraph("1. On your Windows PC, download Setup.vbs from the installer link and double-click it once. It downloads and starts the helper with PowerShell hidden. Administrator access is not needed.")
-installHelp:Button({Text = "Copy silent installer link", Callback = function() if type(setclipboard) == "function" then setclipboard(installerUrl); status("Installer link copied") end end})
+installHelp:Paragraph("1. On your Windows PC, open PowerShell, copy the setup command below and paste it there. Administrator access is not needed. Run this once to install or update the helper.")
 installHelp:Button({Text = "Copy setup command", Callback = function() if type(setclipboard) == "function" then setclipboard(setupCommand); status("Setup command copied") end end})
 installHelp:Paragraph("2. Allow a few minutes for the first download. Setup installs the engine and a background watcher that starts at Windows login and restarts the helper if it stops. Later script runs connect without opening PowerShell.")
 installHelp:Paragraph("3. In Advisor, select Stockfish and press Reconnect. Start a match; arrows appear on your turn. Keep the helper installed on the same PC running Roblox.")
@@ -397,3 +395,4 @@ task.spawn(function()
     end
 end)
 _G.RoChessAdvisor = {Build = "1.2", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame}, Controls = controls}
+
