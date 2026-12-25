@@ -379,4 +379,3 @@ task.spawn(function()
     end
 end)
 _G.RoChessAdvisor = {Build = "1.1", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame}, Controls = controls}
-
