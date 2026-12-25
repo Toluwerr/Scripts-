@@ -18,7 +18,7 @@ local GameConfig = require(Storage.Chess:WaitForChild("Config"))
 local gameMax = 100
 for _, bot in ipairs(GameConfig.BOTS) do gameMax = math.max(gameMax, bot.rating or 0) end
 local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
-local Config = {Enabled = true, Provider = Input.TouchEnabled and not Input.KeyboardEnabled and "Game engine" or "Stockfish", Full = true, Elo = 3190, GameElo = gameMax, GameFull = true, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
+local Config = {Enabled = true, AutoPlay = false, Provider = Input.TouchEnabled and not Input.KeyboardEnabled and "Game engine" or "Stockfish", Full = true, Elo = 3190, GameElo = gameMax, GameFull = true, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
 local settingsPath = "rochess-advisor.json"
 local setupCommand = "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Install.ps1'))) -AutoStart"
 local restartCommand = [=[& "$env:LOCALAPPDATA\RoChessAdvisor\Watch.ps1"]=]
@@ -64,7 +64,7 @@ local function invalidate()
     State.Key = nil
     hide()
 end
-local function changed() invalidate(); save() end
+local function changed() State.AutoAttempt = nil; invalidate(); save() end
 local function call(endpoint, payload)
     local send = request or http_request
     if type(send) ~= "function" then error("Executor HTTP requests are unavailable") end
@@ -112,7 +112,7 @@ local function snapshot()
     local fen = engine:getFen()
     local turn = fen:match(" ([wb]) ")
     local reviewing = ply < #(session.ucis or {})
-    if Config.YourTurn and not reviewing then
+    if (Config.YourTurn or Config.AutoPlay) and not reviewing then
         local own = session.myColor
         if own and (turn == "w" and own ~= 1 or turn == "b" and own ~= -1) then return nil, "Waiting for your turn" end
     end
@@ -190,11 +190,50 @@ draw = function()
     State.ArrowBoard = board
     State.Arrow = {From = from, To = to, Move = result.move, Native = true}
 end
+local function autoPlay()
+    if not Running or not Config.Enabled or not Config.AutoPlay or State.AutoBusy then return false end
+    local result, item = State.Result, State.ResultSnapshot
+    local session = App.session
+    if not result or not result.move or not item or session ~= item.Session or App.board ~= item.Board then return false end
+    if session.over or session.kind ~= "bot" and session.kind ~= "online" then return false end
+    local ply = #(session.ucis or {})
+    if session.viewPly ~= ply or item.Ply ~= ply or session.myColor ~= 1 and session.myColor ~= -1 then return false end
+    if not session:isMyTurn() or not visible(item.Board.frame) then return false end
+    local engine = session:engineAt(ply)
+    local fen = engine:getFen()
+    if fen ~= item.Fen or result.fen ~= fen then return false end
+    local side = fen:match(" ([wb]) ") == "w" and 1 or -1
+    if side ~= session.myColor then return false end
+    local encoded = engine:moveFromUci(result.move)
+    if not encoded then return false end
+    local previous = State.AutoAttempt
+    local same = previous and previous.Session == session and previous.Ply == ply and previous.Fen == fen
+    if same and (previous.Count >= 2 or os.clock() - previous.At < 3) then return false end
+    local from, to = ChessEngine.moveSquares64(encoded)
+    local promotion = ChessEngine.movePromo(encoded)
+    local attempt = {Session = session, Ply = ply, Fen = fen, Count = same and previous.Count + 1 or 1, At = os.clock()}
+    State.AutoAttempt, State.AutoBusy = attempt, true
+    local ok, accepted = pcall(App.onBoardMove, from, to, promotion, false)
+    State.AutoBusy = false
+    if not Running then return false end
+    if not ok then State.LastError = tostring(accepted); State.Errors += 1; status("Move unavailable"); return false end
+    if accepted == true then
+        State.AutoMoves = (State.AutoMoves or 0) + 1
+        status("Move played")
+        return true
+    end
+    status("Move not accepted")
+    return false
+end
 Window = Reborn:CreateWindow({Title = "RoChess", Size = Vector2.new(510, 365), AutoScale = true, ToggleKey = "Right Shift"})
 local advisor = Window:Tab("Advisor", "lightbulb")
 advisor:SetColumns(2)
 local strength, move = advisor:Section("Engine"), advisor:Section("Move")
-strength:Toggle({Text = "Advisor", Value = Config.Enabled, Callback = function(value) Config.Enabled = value; changed() end})
+controls.Enabled = strength:Toggle({Text = "Advisor", Value = Config.Enabled, Callback = function(value)
+    Config.Enabled = value
+    if not value then Config.AutoPlay = false; if controls.AutoPlay then controls.AutoPlay:Set(false) end end
+    changed()
+end})
 controls.Provider = strength:Dropdown({Text = "Engine", Options = {"Stockfish", "Game engine"}, Value = Config.Provider, Callback = function(value)
     Config.Provider = value
     State.RetryAt = 0
@@ -243,6 +282,11 @@ controls.Move = move:Paragraph("Waiting for a position")
 controls.Evaluation = move:Paragraph("—")
 move:Toggle({Text = "Move arrow", Value = Config.Arrows, Callback = function(value) Config.Arrows = value; save(); draw() end})
 move:Toggle({Text = "Your turn only", Value = Config.YourTurn, Callback = function(value) Config.YourTurn = value; changed() end})
+controls.AutoPlay = move:Toggle({Text = "Auto play", Value = Config.AutoPlay, Callback = function(value)
+    Config.AutoPlay = value
+    if value then Config.Enabled = true; controls.Enabled:Set(true) end
+    changed()
+end})
 move:Toggle({Text = "Show line", Value = Config.Variation, Callback = function(value) Config.Variation = value; save(); text("Line", value and State.Result and table.concat(State.Result.pv or {}, "  ") or "") end})
 controls.Line = move:Paragraph("")
 local function unload()
@@ -364,6 +408,8 @@ connections[#connections + 1] = RunService.Heartbeat:Connect(function()
     end
     local drawn, drawError = pcall(draw)
     if not drawn then hide(); State.LastError = tostring(drawError); State.Errors += 1 end
+    local played, playError = pcall(autoPlay)
+    if not played then State.AutoBusy = false; State.LastError = tostring(playError); State.Errors += 1 end
 end)
 task.spawn(function()
     while Running do
@@ -394,5 +440,5 @@ task.spawn(function()
         task.wait(.1)
     end
 end)
-_G.RoChessAdvisor = {Build = "1.2", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame}, Controls = controls}
+_G.RoChessAdvisor = {Build = "1.3", Config = Config, State = State, Unload = unload, Refresh = changed, Helpers = {Snapshot = snapshot, FormatMove = formatMove, AnalyzeGame = analyzeGame, AutoPlay = autoPlay}, Controls = controls}
 
