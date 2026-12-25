@@ -15,6 +15,20 @@ if ($health -and $health.name -like 'Stockfish*') {
     Start-Sleep -Seconds 1
 }
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
+if ($node) {
+    $major = & $node -p 'parseInt(process.versions.node)'
+    if ([int]$major -lt 22) { $node = $null }
+}
+if (-not $node) {
+    $runtime = Join-Path $PSScriptRoot 'runtime'
+    if (Test-Path -LiteralPath $runtime) {
+        $cached = Get-ChildItem -LiteralPath $runtime -Directory -Filter 'node-v*-win-*' | Sort-Object LastWriteTimeUtc -Descending
+        foreach ($directory in $cached) {
+            $candidate = Join-Path $directory.FullName 'node.exe'
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $node = $candidate; break }
+        }
+    }
+}
 if (-not $node) {
     $portable = Join-Path $PSScriptRoot 'runtime'
     New-Item -ItemType Directory -Path $portable -Force | Out-Null

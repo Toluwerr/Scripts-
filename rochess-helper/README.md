@@ -4,15 +4,23 @@ Runs the latest official stable Stockfish on each user's Windows computer. Stock
 
 ## Setup for each user
 
-1. Download and extract `RochessHelper.zip` into a folder you will keep.
-2. Double-click `Start.cmd`. The launcher starts a hidden local helper. If Node.js is missing, it downloads a portable official Node.js LTS runtime into this folder. The helper downloads the official Stockfish build on first launch. Initial downloads can take a few minutes.
-3. Run the script in RoChess:
+Run this in normal PowerShell; administrator access is unnecessary:
+
+```powershell
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Toluwerr/Scripts-/main/rochess-helper/Install.ps1'))) -AutoStart
+```
+
+This installs the helper into `%LOCALAPPDATA%\RoChessAdvisor`, downloads a portable Node.js runtime if needed, downloads the latest official Stockfish, and starts the helper. `-AutoStart` adds a shortcut to your own Windows Startup folder so the helper starts when you sign in. Downloads are cached; repeating the command reuses the installed runtime and engine and checks for updates. Initial setup can take a few minutes. Omit `-AutoStart` if you prefer to start it manually.
+
+After setup, run the script in RoChess:
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwerr/Scripts-/main/Rochess.lua"))()
 ```
 
-Run `Start.cmd` again after restarting Windows. No absolute user-specific paths or engine binaries are embedded in the Roblox script. Windows x64 and ARM64 builds are selected automatically. The executor must support HTTP requests to localhost. The script is portable across supported Windows computers; a phone by itself cannot run this Windows helper.
+With automatic startup enabled, future use only needs the Roblox script. Otherwise, rerun the PowerShell command or open `%LOCALAPPDATA%\RoChessAdvisor\Start.cmd`. Running it while the helper is already active reuses that process. To disable automatic startup, open the Windows Startup folder (`shell:startup`) and delete only `RoChess Advisor.lnk`.
+
+Manual alternative: extract `RochessHelper.zip` and double-click `Start.cmd`. No absolute user-specific paths or engine binaries are embedded in the Roblox script. Windows x64 and ARM64 builds are selected automatically. The executor must support HTTP requests to localhost. A phone by itself cannot run this Windows helper.
 
 ## Controls
 
