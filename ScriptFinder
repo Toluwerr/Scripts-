@@ -4025,7 +4025,7 @@ openDetails = function(item)
         AutoButtonColor = false,
         ZIndex = 7,
     }, view)
-    round(back, 8)
+    round(back, 16)
     lucideIcon(back, "arrow-left", 18, Theme.Text, 8)
     back.Activated:Connect(closeDetails)
     local favorite = create("TextButton", {
