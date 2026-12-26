@@ -1309,6 +1309,17 @@ local function bind(signal, callback)
     return connection
 end
 
+local function syncControlsRendering()
+    local direct = header.Visible and header.GroupTransparency == 0
+    local parent = direct and window or header
+    local position = controls.Position
+    controls.Parent = parent
+    controls.Position = UDim2.new(position.X.Scale, position.X.Offset, 0, direct and header.Position.Y.Offset + Theme.Header / 2 or Theme.Header / 2)
+end
+
+bind(header:GetPropertyChangedSignal("GroupTransparency"), syncControlsRendering)
+bind(header:GetPropertyChangedSignal("Visible"), syncControlsRendering)
+
 local function line(parent, x1, y1, x2, y2, thickness, transparency, color)
     local dx, dy = x2 - x1, y2 - y1
     return create("Frame", {
@@ -4691,7 +4702,8 @@ local function layout(nextMode, view)
         left = safeLeft.X
     end
     header.Position = UDim2.fromOffset(0, headerTop)
-    controls.Position = UDim2.new(1, -right, 0.5, 0)
+    controls.Position = UDim2.new(1, -right, 0, Theme.Header / 2)
+    syncControlsRendering()
     dragRegion.Position = UDim2.fromOffset(left, 0)
     dragRegion.Size = UDim2.new(1, -142 - right - left, 1, 0)
     content.Position = UDim2.fromOffset(0, Theme.Header + headerTop)
