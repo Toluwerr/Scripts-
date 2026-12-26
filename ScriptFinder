@@ -1370,10 +1370,11 @@ local Lucide48 = table.freeze({
 
 local function lucideIcon(parent, name, size, color, zIndex)
     local data = Lucide48[name]
+    local headerIcon = parent:IsDescendantOf(controls)
     return create("ImageLabel", {
         Name = "Icon",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = headerIcon and Vector2.zero or Vector2.new(0.5, 0.5),
+        Position = headerIcon and UDim2.fromOffset(math.floor((parent.Size.X.Offset - size) / 2), math.floor((parent.Size.Y.Offset - size) / 2)) or UDim2.fromScale(0.5, 0.5),
         Size = UDim2.fromOffset(size, size),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -1429,6 +1430,8 @@ local function control(name, order)
         BackgroundTransparency = 1,
         ZIndex = 6,
     }, button)
+    icon.AnchorPoint = Vector2.zero
+    icon.Position = UDim2.fromOffset(5, 5)
     paintIcon(icon, name)
     bind(button.MouseEnter, function()
         hover(button, 0)
