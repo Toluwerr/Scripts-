@@ -1393,7 +1393,8 @@ local function paintIcon(icon, name)
         elseif name == "Restore" then "copy"
         else "x"
     local size = (name == "Maximize" or name == "Restore") and 16 or 18
-    lucideIcon(icon, glyph, size, Theme.Text, icon.ZIndex + 1)
+    local image = lucideIcon(icon, glyph, size, Theme.Text, icon.ZIndex + 1)
+    image.ResampleMode = Enum.ResamplerMode.Pixelated
 end
 
 local function hover(button, transparency)
