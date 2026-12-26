@@ -33,32 +33,33 @@ local function remoteImageUrl(value)
     if not host or not route or route:find("..", 1, true) then
         return nil
     end
+    local path = route:match("^[^?#]+") or route
     host = host:lower()
     if host == "rscripts.net" or host == "www.rscripts.net" or host == "cdn.rscripts.net" then
-        if route:match("^/assets/[%w%._%-%/]+$") or route:match("^/images/[%w%._%-%/]+$")
-            or route:match("^/uploads/[%w%._%-%/]+$") then
+        if path:match("^/assets/[%w%._%-%/]+$") or path:match("^/images/[%w%._%-%/]+$")
+            or path:match("^/uploads/[%w%._%-%/]+$") then
             return "https://" .. host .. route
         end
     elseif host == "haxhell.com" or host == "www.haxhell.com" or host == "cdn.haxhell.com" then
-        if route:match("^/images/[%w%._%-%/]+$") or route:match("^/uploads/[%w%._%-%/]+$")
-            or route:match("^/storage/[%w%._%-%/]+$") then
+        if path:match("^/images/[%w%._%-%/]+$") or path:match("^/uploads/[%w%._%-%/]+$")
+            or path:match("^/storage/[%w%._%-%/]+$") then
             return "https://" .. host .. route
         end
     elseif host == "scriptblox.com" or host == "www.scriptblox.com" or host == "cdn.scriptblox.com" then
-        if route:match("^/images/[%w%._%-%/]+$") then
+        if path:match("^/images/[%w%._%-%/]+$") then
             return "https://" .. host .. route
         end
     elseif host == "robloxscripts.com" or host == "www.robloxscripts.com" or host == "cdn.robloxscripts.com" then
-        if route:match("^/uploads/[%w%._%-%/]+$") or route:match("^/images/[%w%._%-%/]+$")
-            or route:match("^/api/images/[%w%._%-%/]+$") then
+        if path:match("^/uploads/[%w%._%-%/]+$") or path:match("^/images/[%w%._%-%/]+$")
+            or path:match("^/api/images/[%w%._%-%/]+$") then
             return "https://" .. host .. route
         end
     elseif host == "tr.rbxcdn.com" or host:match("^[%w%-]+%.rbxcdn%.com$") then
-        if route:match("^/[%w%._%-%/]+$") then
+        if path:match("^/[%w%._%-%/]+$") then
             return address
         end
     elseif host == "cdn.discordapp.com" or host == "media.discordapp.net" then
-        if route:match("^/attachments/[%w%._%-%/]+$") then
+        if path:match("^/attachments/[%w%._%-%/]+$") then
             return address
         end
     end
@@ -98,7 +99,7 @@ local function imageAsset(value)
         end
         local userId = tail:match("^/headshot%-thumbnail/image%?userId=(%d+)")
         if userId then
-            return "rbxthumb://type=AvatarHeadShot&id=" .. userId .. "&w=150&h=150"
+            return "rbxthumb://type=AvatarHeadShot&id=" .. userId .. "&w=420&h=420"
         end
     end
     if (host == "rbxcdn.com" or host:match("^[%w%-]+%.rbxcdn%.com$")) and tail:match("^/[%w%-%._/]+$") then
@@ -119,7 +120,7 @@ local function thumbnailFor(entry)
     end
     local id = numericId(info.placeId or entry.placeId or info.gameId)
     if id and entry.isUniversal ~= true then
-        return "rbxthumb://type=GameThumbnail&id=" .. id .. "&w=384&h=216"
+        return "rbxthumb://type=GameThumbnail&id=" .. id .. "&w=768&h=432"
     end
     local universe = numericId(info.universeId or entry.universeId)
     if universe and entry.isUniversal ~= true then
@@ -388,7 +389,7 @@ local function haxhellSummary(item)
     local thumbnail = ""
     if item.type ~= "universal" then
         if placeId then
-            thumbnail = "rbxthumb://type=GameThumbnail&id=" .. placeId .. "&w=384&h=216"
+            thumbnail = "rbxthumb://type=GameThumbnail&id=" .. placeId .. "&w=768&h=432"
         elseif universeId then
             thumbnail = "rbxthumb://type=GameIcon&id=" .. universeId .. "&w=150&h=150"
         end
@@ -567,7 +568,7 @@ local function rscriptsSummary(raw)
     local source = type(raw.script) == "string" and raw.script or nil
     return {
         provider = 1, id = "rs_" .. id, slug = raw.slug, title = title:gsub("\n", " "),
-        thumbnail = place and ("rbxthumb://type=GameThumbnail&id=" .. place .. "&w=384&h=216") or "",
+        thumbnail = place and ("rbxthumb://type=GameThumbnail&id=" .. place .. "&w=768&h=432") or "",
         thumbnailSource = rscriptsImage(raw.imageUrl) or rscriptsImage(gameInfo.thumbnailUrl)
             or rscriptsImage(gameInfo.logoUrl),
         avatarSource = rscriptsImage(creator.avatarUrl),
@@ -642,7 +643,7 @@ function RobloxScripts.summary(raw)
     local author = type(raw.author) == "table" and raw.author or {}
     local place = numericId(experience.placeId or raw.placeId)
     local universe = numericId(experience.universeId)
-    local thumbnail = place and ("rbxthumb://type=GameThumbnail&id=" .. place .. "&w=384&h=216")
+    local thumbnail = place and ("rbxthumb://type=GameThumbnail&id=" .. place .. "&w=768&h=432")
         or universe and ("rbxthumb://type=GameIcon&id=" .. universe .. "&w=150&h=150") or ""
     local description = plainText(raw.description, 8000)
     local features = {}
@@ -835,7 +836,7 @@ local function fetchDetails(slug)
     end
     local userId = numericId(owner.robloxUserId or owner.robloxId)
     if info.avatar == "" and userId then
-        info.avatar = "rbxthumb://type=AvatarHeadShot&id=" .. userId .. "&w=150&h=150"
+        info.avatar = "rbxthumb://type=AvatarHeadShot&id=" .. userId .. "&w=420&h=420"
     end
     info.level = counter(owner.level, owner.userLevel)
     info.createdAt = plainText(item.createdAt, 64)
@@ -924,7 +925,7 @@ do
                         all[universe] = {
                             id = "game_" .. universe, isGameCard = true, universeId = universe,
                             placeId = place, title = title,
-                            thumbnail = "rbxthumb://type=GameThumbnail&id=" .. place .. "&w=384&h=216",
+                            thumbnail = "rbxthumb://type=GameThumbnail&id=" .. place .. "&w=768&h=432",
                         }
                     end
                 end
@@ -2228,8 +2229,11 @@ local ok, err = pcall(function()
     if playerGui:FindFirstChild("ScriptFinderWindow") then return end
     local compile = loadstring
     if type(compile) ~= "function" then return end
-    local url = "https://raw.githubusercontent.com/Toluwerr/Free/main/ScriptFinder.luau"
-    local source = game:HttpGet(url)
+    local url = "https://raw.githubusercontent.com/Toluwerr/Scripts-/main/ScriptFinder"
+    local source = game:HttpGet(url .. "?t=" .. tostring(os.time()))
+    if type(source) ~= "string" or source:match("^%s*404") or source:match("^%s*<[!%a]") then
+        error("Index could not download its startup script; try again when GitHub is reachable", 0)
+    end
     local run, compileError = compile(source)
     if type(run) ~= "function" then
         error(tostring(compileError))
@@ -2692,6 +2696,8 @@ local function formatCounter(n)
     return tostring(n)
 end
 
+local applyImage, queueImagePump
+do
 local fileAsset = type(getcustomasset) == "function" and getcustomasset
     or (type(getsynasset) == "function" and getsynasset)
 local fileImagesAvailable = type(fileAsset) == "function"
@@ -2704,6 +2710,33 @@ local imageCache, imageQueue = {}, {}
 local imageBindings = setmetatable({}, {__mode = "k"})
 local activeImageLoads, imageFolderReady = 0, false
 local pumpImageQueue
+local imagePumpScheduled = false
+
+queueImagePump = function()
+    if imagePumpScheduled or not alive then return end
+    imagePumpScheduled = true
+    task.defer(function()
+        imagePumpScheduled = false
+        if alive and pumpImageQueue then pumpImageQueue() end
+    end)
+end
+
+local function trimImageCache()
+    local count, candidates = 0, {}
+    for key, item in pairs(imageCache) do
+        count += 1
+        if not item.loading and not item.queued and next(item.pending) == nil then
+            table.insert(candidates, {key = key, time = item.lastUsed or 0})
+        end
+    end
+    if count <= 192 then return end
+    table.sort(candidates, function(a, b) return a.time < b.time end)
+    for _, item in ipairs(candidates) do
+        if count <= 192 then break end
+        imageCache[item.key] = nil
+        count -= 1
+    end
+end
 
 local function makeImageDirectory()
     if not fileImagesAvailable then return false end
@@ -2751,7 +2784,9 @@ local function imageFromDisk(source)
     local base = imageFileBase(source)
     for _, extension in ipairs({".png", ".jpg", ".webp", ".gif"}) do
         local path = base .. extension
-        if isfile(path) then
+        local valid, bytes = false, nil
+        if isfile(path) and type(readfile) == "function" then valid, bytes = pcall(readfile, path) end
+        if valid and imageFileType(bytes) == extension then
             local success, asset = pcall(fileAsset, path)
             if success and type(asset) == "string" and asset ~= "" then
                 return asset
@@ -2788,9 +2823,16 @@ local function imageFromDisk(source)
 end
 
 local function imagePriority(entry)
-    local score = 0
+    local score, live = 0, false
     for label in pairs(entry.pending) do
         if label:IsDescendantOf(gui) then
+            live = true
+            local ancestor, visible = label, true
+            while ancestor and ancestor ~= gui do
+                if ancestor:IsA("GuiObject") and not ancestor.Visible then visible = false; break end
+                ancestor = ancestor.Parent
+            end
+            if not visible then continue end
             if detailView and label:IsDescendantOf(detailView) then
                 return 4
             end
@@ -2813,18 +2855,22 @@ local function imagePriority(entry)
             else
                 score = math.max(score, 3)
             end
-        end
+        else entry.pending[label] = nil end
     end
-    return score
+    return live and score or -1
 end
 
-local function applyImage(label, native, source, kind)
+applyImage = function(label, native, source, kind)
     native = type(native) == "string" and native or ""
     source = remoteImageUrl(source)
     local key = source or ""
-    if label:GetAttribute("ImageKey") == key and label:GetAttribute("NativeImage") == native then
+    local cached = imageCache[key]
+    if label:GetAttribute("ImageKey") == key and label:GetAttribute("NativeImage") == native
+        and (key == "" or cached and (cached.asset or cached.pending[label])) then
         return
     end
+    local previous = imageCache[imageBindings[label]]
+    if previous then previous.pending[label] = nil end
     label:SetAttribute("ImageKey", key)
     label:SetAttribute("NativeImage", native)
     imageBindings[label] = key
@@ -2846,15 +2892,18 @@ local function applyImage(label, native, source, kind)
         table.insert(imageQueue, item)
     elseif item.failedAt and not item.loading then
         item.failedAt = nil
+        item.retries = 0
         if not item.queued then
             item.queued = true
             table.insert(imageQueue, item)
         end
     end
     item.pending[label] = true
-    task.defer(function()
-        if pumpImageQueue then pumpImageQueue() end
-    end)
+    if not item.loading and not item.queued then
+        item.queued = true
+        table.insert(imageQueue, item)
+    end
+    queueImagePump()
 end
 
 pumpImageQueue = function()
@@ -2865,6 +2914,14 @@ pumpImageQueue = function()
             local value = imagePriority(item)
             if value > rank then
                 best, rank = i, value
+            end
+        end
+        for i = #imageQueue, 1, -1 do
+            local candidate = imageQueue[i]
+            if imagePriority(candidate) < 0 then
+                candidate.queued = false
+                table.remove(imageQueue, i)
+                if best == i then best = nil elseif best and i < best then best -= 1 end
             end
         end
         if not best or rank < 2 then break end
@@ -2887,20 +2944,34 @@ pumpImageQueue = function()
                     end
                 else
                     item.failedAt = os.clock()
+                    item.retries = (item.retries or 0) + 1
                     warn("ScriptFinder image: " .. tostring(value))
+                    if item.retries <= 2 then
+                        task.delay(item.retries * 2, function()
+                            if not alive or imagePriority(item) < 0 or item.loading or item.queued or item.asset then return end
+                            item.failedAt, item.queued = nil, true
+                            table.insert(imageQueue, item)
+                            queueImagePump()
+                        end)
+                    end
                 end
-                table.clear(item.pending)
+                if ok or item.retries and item.retries > 2 then table.clear(item.pending) end
+                trimImageCache()
                 pumpImageQueue()
             end)
         end
     end
 end
 
+bind(results:GetPropertyChangedSignal("AbsoluteSize"), queueImagePump)
+bind(content:GetPropertyChangedSignal("Visible"), queueImagePump)
+
 bind(gui.Destroying, function()
     table.clear(imageQueue)
     table.clear(imageCache)
     table.clear(imageBindings)
 end)
+end
 
 local function makeMetrics(parent, item, layer)
     local pill = create("Frame", {
@@ -3142,16 +3213,16 @@ local function makePage(items)
     end
     scroller:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutCards)
     scroller:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-        if pumpImageQueue then task.defer(pumpImageQueue) end
+        queueImagePump()
         if requestFreshCatalogue then task.defer(requestFreshCatalogue, 6) end
     end)
     scroller:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-        if pumpImageQueue then task.defer(pumpImageQueue) end
+        queueImagePump()
     end)
     layoutCards()
     task.delay(0.08, function()
-        if alive and scroller.Parent and pumpImageQueue then
-            pumpImageQueue()
+        if alive and scroller.Parent then
+            queueImagePump()
         end
     end)
     table.clear(activeCards)
@@ -4063,6 +4134,16 @@ local function loadCatalogue(target, direction, background)
     feedback.BackgroundTransparency = 1
     feedback.Text = "Loading..."
     updatePagination()
+    task.delay(25, function()
+        if not alive or token ~= generation or not loading then return end
+        generation += 1
+        loading = false
+        retryPage = target
+        feedback.Text = "Loading timed out. Click to retry."
+        feedback.Visible = not background or not activePageView
+        feedback.BackgroundTransparency = activePageView and 0.1 or 1
+        updatePagination()
+    end)
     task.spawn(function()
         lastCatalogueRequest = os.clock()
         local ok, data
@@ -4635,6 +4716,7 @@ local function cancelMotion()
     end
     table.clear(motionTweens)
     moving = false
+    gui:SetAttribute("WindowTransitioning", false)
 end
 
 local function animate(object, info, properties)
@@ -4660,6 +4742,7 @@ local function settle(view)
     window.Position = offset(origin)
     window.Size = mode == "fullscreen" and UDim2.fromScale(1, 1) or offset(dimensions)
     window.BackgroundColor3 = isDot and Theme.Accent or Theme.Window
+    window.BackgroundTransparency = 0
     windowCorner.CornerRadius = UDim.new(0, isDot and dimensions.X / 2 or (mode == "fullscreen" and 0 or Theme.Radius))
     layout(mode, view)
     header.GroupTransparency = isDot and 1 or 0
@@ -4669,6 +4752,8 @@ local function settle(view)
     dotButton.Visible = isDot
     window.Visible = true
     moving = false
+    gui:SetAttribute("WindowMode", mode)
+    gui:SetAttribute("WindowTransitioning", false)
 end
 
 local function render()
@@ -4684,7 +4769,7 @@ local function render()
 end
 
 local function setMode(nextMode)
-    if not alive or moving or mode == nextMode then
+    if not alive or mode == nextMode then
         return
     end
     local view = viewport()
@@ -4706,6 +4791,8 @@ local function setMode(nextMode)
         restoreMode = previousMode
     end
     moving = true
+    gui:SetAttribute("WindowMode", mode)
+    gui:SetAttribute("WindowTransitioning", true)
     dotButton.Visible = false
     showResizeHandles(false)
     local closing = nextMode == "closed"
@@ -4719,18 +4806,15 @@ local function setMode(nextMode)
     else
         origin, dimensions = target(nextMode, view)
     end
-    local duration = closing and 0.22 or ((opening or collapsing) and 0.38 or 0.3)
-    local info = TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+    local duration = closing and 0.2 or (opening and 0.42 or collapsing and 0.32 or 0.3)
+    local info = TweenInfo.new(duration, Enum.EasingStyle.Quart, opening and Enum.EasingDirection.InOut or Enum.EasingDirection.Out)
     if not closing and not collapsing then
         layout(nextMode, view)
         updateIcon()
-        header.Visible = true
-        content.Visible = true
+        header.Visible = not opening
+        content.Visible = not opening
         if opening then
             header.GroupTransparency = 1
-            animate(header, TweenInfo.new(0.21, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0.08), {
-                GroupTransparency = 0,
-            })
         end
     else
         content.Visible = false
@@ -4760,6 +4844,22 @@ local function setMode(nextMode)
         table.clear(motionTweens)
         if closing then
             gui:Destroy()
+        elseif opening then
+            settle(viewport())
+            moving = true
+            gui:SetAttribute("WindowTransitioning", true)
+            header.GroupTransparency = 1
+            local resting = content.Position
+            content.Position = resting + UDim2.fromOffset(0, 7)
+            local reveal = animate(content, TweenInfo.new(0.16, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out), {Position = resting})
+            animate(header, TweenInfo.new(0.14, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {GroupTransparency = 0})
+            completion = reveal.Completed:Connect(function(status)
+                if not alive or token ~= transition or status ~= Enum.PlaybackState.Completed then return end
+                if completion then completion:Disconnect(); completion = nil end
+                table.clear(motionTweens)
+                settle(viewport())
+            end)
+            for _, tween in ipairs(motionTweens) do tween:Play() end
         else
             settle(viewport())
         end
@@ -4926,7 +5026,7 @@ end)
 
 bind(dotButton.Activated, function()
     setMode(restoreMode)
-    if selectedProvider >= 1 and not loading and not detailView then
+    if selectedProvider >= 1 and not hasLoaded and not loading and not detailView then
         loadCatalogue(page, 0)
     end
 end)
