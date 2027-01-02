@@ -1,300 +1,280 @@
-local a do local b={[43139067]={'v\211?',156,189},[304534819]={'\17gl\213',5,108
-},[602212170]={'\188eu\237\23 L\142\154\173',146,209},[918688925]={
-'$\197\155\192yS=',155,21},[586690708]={'w\182\26\160q',135,239},[123806680]={
-'\156K\144\29\186',90,100},[698610945]={
-'\151\255\239\151\188\160_\1\147\191\210ym\14\198i}\140J\168\140I\183\15s[',5,
-231},[604337616]={'s.*]\250\137\228\a',172,246},[569263867]={
-'\241e\223\1934T\199\194\215\147\223\30\152\224K\177\152\176\249',117,139},[
-256116167]={'\132a\30',87,88},[109657756]={'z\203\30Z',230,184},[490450317]={
-'f(\2359\163\200',88,126},[656770753]={'\229\27\195',117,93},[204162822]={'\137'
-,136,46},[841371897]={'\132\n\224\129\v>',208,177},[713160187]={'3=\r\218',234,
-169},[931392980]={"\247I\249\140i6W\24\198\23\194\248'\233\29\29",56,200},[
-78578213]={
-'\214\210\2n!\216\253m`?\133\172\149\135\194&\227\192\3q\19\0161\173\\Rs\236\162L\177-\219\141\226m\26\19E\163`\r`\227\144\141\192,\157\203\239g\28\205A\176Q\r`\227\144\141\192,\156\202\3_#\221B{'
-,190,8},[551641904]={'\b0\144\0\225',247,175},[910942905]={'\1612\224\128',165,
-173},[824111708]={'s-HeL\206\133l!M\231',224,172},[429896362]={'N\r\1\188',112,
-82},[442566654]={'n.\209\171\224\231\199',7,80},[988152216]={'9\27u1W',1,57},[
-234282513]={'\231J\2\140d\187\30',105,174},[641726886]={'\240\29\29\142',191,116
-},[441071434]={'\17\20D(',27,106},[117378978]={'\190$\131\232',17,221},[
-725758736]={'N\195\210\138',110,146},[328597932]={
-'z:\231\193Q/x\128\203\176\150',28,74},[419605149]={'~\200\225>\1403\192',117,44
-},[303800745]={',\2551k',138,125},[635638590]={'\31&\166\183*\162i\146',47,25},[
-719070759]={'\30T\184\190\195[\231 \144\241',67,147},[415967428]={'!\168\191x^',
-91,86},[913099451]={'4Ax\174\142\231x]V',202,103},[695677524]={'\215\31\159|\f',
-60,215},[978059672]={'\236\224&\208\163!\193w',134,245},[88106357]={
-'}\17g@\224f\140',214,141},[953542856]={'\153\142\250\158\168\164\214\18\149',
-115,161},[593258027]={'X\128*\v\143',235,65},[211703308]={
-'w\25?p\155\132\250c\246\217\159P(_M3',14,172},[959101890]={
-'\215\242\165\135\251\153\230',198,149},[789380919]={
-'\226\167\217\229\206\201\221R',148,142},[900237589]={'.',92,148},[530225681]={
-'\178\201.\248\219',20,218},[340236342]={'\190\5\200[(y',49,78},[605305147]={
-'\235\245\245)',246,51},[422402875]={'\25.\149\224\15J\158S',149,34},[326331681]
-={'\17r\131\138;\160\210',147,71},[676103355]={'\188D\154\1\221\5E',253,123},[
-129686852]={'\128\131e\199_!&\0',84,123},[859117187]={'R\f:~',109,61},[261842653
-]={'\153\183=\181\231',21,21},[874870803]={'\210a\29',230,23},[969766354]={
-'\2052\163\197\134\rY\239\130u\178\169\14]\136',188,126},[351624545]={
-'Z\242\144\200\151\198\17\155r\138[',85,165},[676158864]={
-'*]=i\1742\24&\220\190\181\145',26,49},[324193116]={
-'\207\222\226m\128GY\128\229',97,246},[745395783]={'vx\173&\253\251\141\224~',
-111,50},[129448953]={'b6\169x\221\130\29\254h\2\169z\226\197$',149,68},[
-265238825]={"\204'\228gK\150\255",77,126},[545914878]={
-'\193\255\157\243B\220U\6L!\198\202\231\208\189',66,217},[612826611]={
-'\160\207\137^R>',108,81},[429516270]={'Z+\175X',93,59},[334517527]={
-'\189\nY_\243k\27\127T\0*3\0\212pl\233',183,187},[859049799]={'[\145\199\213|',4
-,89},[401812370]={'w\200\16S\146\179\15D\156\200\21',227,188},[785884172]={
-'uI>\217u\238Wz',202,128},[625957320]={'\25S\215\171@\212\19\229\146\139',116,99
-},[831621332]={'\193\199\a4DS\5\201\230+O',76,15},[497716173]={'\1760@\180',99,
-101},[51590248]={'\234g]\186\132',246,106},[696743466]={'\187X\204',193,224},[
-876932505]={'\163/\234\206\127',85,208},[21915392]={'\236i\178ES\143\227',136,
-146},[363494504]={'\199sxj',137,233},[849544161]={'\169N\230U',33,16},[179762527
-]={'\224\167\185\224E\128',89,118},[715925850]={'\155<1',43,51},[241799914]={
-'\179\137\v\170\228',181,27},[128868975]={'\200\t\1',195,208},[8015671]={
-'\136F&b:9',141,248},[744976331]={'L/O',124,19},[50095188]={
-'\133\217:\174Y\245\5',161,119},[792787897]={'\167\222\148-\138',213,98},[
-201034085]={'\234\186\135mM\179',111,121},[616122562]={
-'i\188b\168x_J2\183\131\170\242%7Y',1,111},[925645083]={'\160\vcbi\181I',229,143
-},[716727728]={'yx\r\189$',57,140},[636877609]={'\180m\162\177\139\163\163\24',
-100,206},[821731048]={'\229\24\0038\2363\255',13,169},[424178615]={'i\b\238\160'
-,99,14},[784977721]={'k\177%\196F',29,94},[374365489]={'\180\250\228\160\135',
-215,19},[846658091]={'\234\224\227\161\21',9,99},[75330092]={'\242\224+',144,83}
-,[762944479]={'\219\150\bH*\227',221,25},[668767974]={
-'\248\210Vk_\163\172\221\247\164\130x\214\242',227,63},[301838690]={
-'\173\14\164\137\254\1602\223\a\227\171\28\196',100,201},[484977281]={
-'\148;\206\181\1\148R\164\183\21O\4\190\192\146\184',232,126},[766118198]={
-'\21`\132\229\155\30',66,44},[166973400]={'\145\148\222\133\203\16',59,111},[
-185461988]={'\149d\214\248t\191/\156d\144\215m\195`\195\133G',65,91},[840709940]
-={'5k\170$\b\253\219\180\157',239,61},[536670946]={'\221\r\22\186',32,217},[
-627976404]={'t\223\247\192;\176\183\142\16n',155,108},[774728734]={
-'\136p\133\208\228\221*<\237>\140',195,117},[395947627]={'\238\202Wq',10,199},[
-267612574]={'\0\207\133\203\210%',202,42},[206025174]={'',156,28},[558291544]={
-'\158\248\24\165\18',70,13},[420123705]={'/D\247&-\159j\215\192',146,22},[
-194099547]={'\21v\212\203\218',83,167},[487718611]={'\134\1903/,',173,91},[
-764781401]={'{\161F5\177\195D\190x\147\240',18,13},[979804910]={
-'\203\4\\\28\149\242?\146=\225\194\248\251',67,48},[381027660]={'^\178\157',127,
-29},[410219392]={'\145h\153(\194<',113,240},[644024111]={
-"\25w1p\180\169F\204t\30\156`\130\224N'\188",240,151},[802021548]={
-'y\253V\174\1758',145,57},[898121391]={'\171\242',6,84},[417060855]={
-'\193\239\30>\2011',99,133},[957631412]={')\253\229\219',247,235},[898415163]={
-' F\241',163,217},[405243228]={'L\211\215\28X\177mv\149',103,104},[759273915]={
-'\221\161\n\198',150,29},[646189424]={'\146 I\5\4)\27fP8\220%\160',3,72},[
-955591627]={'\240LNX\154\172K\175',105,149},[530430252]={'\143\165\23\151\233D',
-134,177},[24978378]={'<\136\173?\163',222,237},[262018524]={
-'-W\154\129\185\230\22',3,193},[225526327]={'\196\30\222\139\152',172,37},[
-830184997]={'G\191\168O',192,67},[887177842]={'?`O',45,131},[265336047]={
-'\152a\n\165Gd\206',210,91},[798857822]={'\2513\239\178>',205,15},[826727113]={
-'\194\132\242\150\223\167\236',121,153},[509240422]={'\231\177,"\234\4\v',79,52}
-,[554590072]={'\206\196\155\189A',26,204}}local c={}local d,e,f=string.byte,
-string.char,table.concat a=function(g)local h=c[g]if h~=nil then return h end
-local i,j,k local l=203093556 while l~=0 do if l<459655648 then if l<229449982
-then i=b[g]l=565564149 else if l<328766543 then k={}l=980091678 else c[g]=h l=
-459655648 end end else if l<613998251 then if l<565564149 then b[g]=nil l=0 else
-j=i[2]l=229449982 end else if l<980091678 then h=f(k)l=328766543 else for m=1,#i
-[1]do j=(j*7451309+i[3])%256 k[m]=e((d(i[1],m)-j)%256)end l=613998251 end end
-end end return h end end local b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z
-,A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T local U=914808340 while U~=0 do if U<
-362118459 then if U<206996691 then if U<143323297 then if U<123672128 then if U<
-62052335 then if U<14085495 then s=game:HttpGet(a(78578213)..DateTime[a(
-696743466)]()[a(569263867)])U=530960965 else N:Button(a(417060855),S)U=66856392
-end else if U<66856392 then h=g:WaitForChild(a(558291544))U=206996691 else T=
-rawget(getfenv(),a(261842653))U=335651287 end end else if U<138651304 then if U<
-135390910 then u[a(417060855)]()U=162911327 else S=nil U=946329589 end else if U
-<141384820 then L=K:Paragraph(a(931392980))U=608765397 else K:LoadConfig(a(
-826727113),true)U=709343357 end end end else if U<161192611 then if U<146874212
-then if U<143657150 then O,P,Q=0,0,0 U=787945033 else v[a(766118198)]=tonumber(u
-[a(166973400)][a(766118198)])or 0 U=646249563 end else if U<160258769 then K=t:
-CreateWidget({[a(530225681)]=a(616122562),[a(898121391)]=a(129448953),[a(
-194099547)]=200,[a(166973400)]={[a(129686852)]=true},[a(789380919)]=Vector2[a(
-381027660)](24,100)})U=287297689 else c=game:GetService(a(625957320))U=329608401
-end end else if U<192608738 then if U<162911327 then N=K:Row()U=143323297 else w
-=function(V,W)local X local Y=221157172 while Y~=0 do if Y<174753622 then
-function X:step(Z,_,aa,ab,ac)local ad local ae=7124928 while ae~=0 do if ae<
-463055883 then if ae<322178032 then if ae<144826134 then if self[a(326331681)]~=
-Z then ae=322178032 else ae=463055883 end else if ac then ae=946101158 else ae=
-445948781 end end else if ae<366415472 then self:releaseAll()ae=366415472 else
-if ae<445948781 then self[a(326331681)]=Z ae=463055883 else ad=math[a(744976331)
-](#Z[a(551641904)],(Z[a(123806680)]or 1)+127)ae=476506602 end end end else if ae
-<713504412 then if ae<476506602 then if not aa and not ac or not Z or _~=_ or
-math[a(256116167)](_)==math[a(441071434)]then ae=779948548 else ae=685834487 end
-else if ae<685834487 then for af=Z[a(123806680)]or 1,ad do local ag=Z[a(
-551641904)][af]if ag[a(424178615)]>_ then break end if Z[a(497716173)][af]or _-
-ag[a(424178615)]>ab then continue end local ah=ag[a(859117187)]if type(ah)~=a(
-201034085)or ah<1 or ah>4 or ah%1~=0 then continue end local ai=self[a(713160187
-)][ah]if ai then if ai[a(762944479)]and _<ai[a(840709940)]then continue end self
-[a(713160187)][ah]=nil W(ah)end V(ah)if Z[a(497716173)][af]then local aj=
-tonumber(ag[a(395947627)])or ag[a(424178615)]self[a(713160187)][ah]={[a(
-840709940)]=aj>ag[a(424178615)]and aj+0.005 or _+0.025,[a(762944479)]=aj>ag[a(
-424178615)]}self[a(490450317)]+=1 end end ae=0 else for af,ag in pairs(self[a(
-713160187)])do if _>=ag[a(840709940)]then self[a(713160187)][af]=nil W(af)end
-end ae=144826134 end end else if ae<779948548 then do return end else if ae<
-946101158 then self:releaseAll()ae=713504412 else do return end end end end end
-end end Y=0 else if Y<221157172 then function X:releaseAll()for aa in pairs(self
-[a(713160187)])do self[a(713160187)][aa]=nil pcall(W,aa)end end Y=14212055 else
-X={[a(326331681)]=nil,[a(713160187)]={},[a(490450317)]=0}Y=174753622 end end end
-return X end U=246480162 end else if U<202742277 then l=g:WaitForChild(a(
-830184997))U=273500841 else k=e[a(340236342)]:WaitForChild(a(792787897))U=
-192608738 end end end end else if U<283506120 then if U<246480162 then if U<
-239046181 then if U<209434695 then i=g:WaitForChild(a(586690708))U=359609956
-else v[a(50095188)]=u[a(166973400)][a(50095188)]==true U=993813269 end else if U
-<241796021 then F=function(aa,ab)for ac,ad in pairs(debug[a(824111708)](aa))do
-if type(ad)==a(955591627)and debug[a(641726886)](ad,a(900237589))==ab then
-return ad end end return nil end U=465932394 else I=function()local aa,ab,ac,ad,
-ae local af=266354349 while af~=0 do if af<296091330 then if af<162606378 then
-if af<112246419 then ad=false af=162606378 else ad=aa~=nil and ac~=nil and ac[a(
-715925850)][a(303800745)]==a(918688925)af=296091330 end else if af<187766076
-then ae=ab and ab[a(536670946)]()or false af=0 else if af<266354349 then ad=
-false af=534990840 else if not E[a(554590072)]then af=550198881 else af=
-746981715 end end end end else if af<550198881 then if af<534990840 then if ad
-and aa[a(910942905)]and aa[a(910942905)][a(656770753)]~=a(715925850)and(aa[a(
-785884172)]==a(849544161)or aa[a(785884172)]==a(918688925))then af=187766076
-else af=534990840 end else if ad and aa[a(876932505)]:isDown(a(715925850),m[a(
-759273915)]())then af=98090383 else af=162606378 end end else if af<746981715
-then do return nil end else if af<766709058 then aa,ab,ac=nil af=766709058 else
-for ag,ah in pairs(debug[a(824111708)](E[a(554590072)]))do if type(ah)~=a(
-695677524)then continue end if type(ah[a(551641904)])==a(695677524)and type(ah[
-a(497716173)])==a(695677524)and type(ah[a(716727728)])==a(695677524)then aa=ah
-elseif type(ah[a(536670946)])==a(955591627)then ab=ah elseif type(ah[a(715925850
-)])==a(695677524)and ah[a(715925850)][a(303800745)]then ac=ah end end af=
-112246419 end end end end end return aa,ad and not ae,ad end U=494134792 end end
-else if U<260592580 then if U<253959519 then x=function(aa,ab,ac,ad)if type(ab)
-~=a(201034085)or ab~=ab or math[a(256116167)](ab)==math[a(441071434)]then return
-false end if ad<=ac or aa>ab then return false end return ab-aa<=(ac+ad)*0.5 end
-U=715481133 else v[a(265238825)]=u[a(166973400)][a(265238825)]==true U=143657150
-end else if U<273500841 then A=function()for aa in pairs(z)do pcall(function()aa
-:Enable()end)end table[a(798857822)](z)end U=933083895 else m=require(h)U=
-760317196 end end end else if U<321537606 then if U<295514494 then if U<
-287297689 then if u and u[a(166973400)]then U=253959519 else U=942439191 end
-else K:Toggle({[a(109657756)]=a(745395783),[a(429516270)]=a(265238825),[a(
-374365489)]=v[a(265238825)],[a(635638590)]=function(aa)v[a(265238825)]=aa if not
-aa then J:releaseAll()end end})U=881166045 end else if U<303099276 then o=
-require(j)[a(267612574)]U=769179952 else u=_G[a(401812370)]U=542561873 end end
-else if U<335651287 then if U<329608401 then error(a(698610945),0)U=661312971
-else d=game:GetService(a(211703308))U=572641098 end else if U<352193894 then if
-T and T[a(420123705)]then U=694425226 else U=141384820 end else if U<359609956
-then E={}U=239046181 else j=e:WaitForChild(a(340236342)):WaitForChild(a(
-166973400))U=202742277 end end end end end end else if U<709343357 then if U<
-530960965 then if U<468867841 then if U<381968728 then if U<380623635 then H=
-function()local aa,ab,ac,ad,ae local af=381076200 while af~=0 do if af<503704708
-then if af<412980885 then if af<378955690 then if af<216815692 then y[a(
-487718611)]=false af=845542461 else do return end end else if af<381076200 then
-if not aa then af=139517881 else af=556621643 end else aa=e:FindFirstChild(a(
-328597932))af=378955690 end end else if af<461591673 then if af<449061042 then
-if not ac or not ad then af=503704708 else af=544561907 end else do return end
-end else if af<484680867 then ae=aa:FindFirstChild(a(830184997))af=626626377
-else ad=G(ab,a(636877609),a(21915392))af=412980885 end end end else if af<
-626626377 then if af<556621643 then if af<544561907 then y[a(487718611)]=false
-af=449061042 else E[a(442566654)],E[a(554590072)],E[a(21915392)]=aa,ac,ad af=
-461591673 end else if af<568444899 then ab=aa:FindFirstChild(a(415967428))af=
-568444899 else if not ab then af=691563795 else af=948960047 end end end else if
-af<691563795 then if af<677811498 then E[a(117378978)]=ae and G(ae,a(509240422),
-a(117378978))af=677811498 else y[a(487718611)]=true af=0 end else if af<
-845542461 then y[a(487718611)]=false af=216815692 else if af<948960047 then do
-return end else ac=G(ab,a(509240422),a(554590072))af=484680867 end end end end
-end end end U=241796021 else c:BindToRenderStep(R,Enum[a(668767974)][a(429896362
-)][a(374365489)]+5,function()local aa,ab local ac=679795180 while ac~=0 do if ac
-<465989338 then if ac<397168873 then if not aa then ac=803046220 else ac=0 end
-else if ac<436471206 then aa,ab=pcall(function()local ad,ae,af,ag,ah,ai,aj,V,W,X
-local Y=889606467 while Y~=0 do if Y<598639567 then if Y<425511771 then if Y<
-293859607 then if Y<259994396 then if not y[a(487718611)]or not E[a(442566654)]
-or not E[a(442566654)][a(530430252)]then Y=599531136 else Y=851779228 end else
-if Y<275270400 then ae,af,ag=I()Y=740154094 else X=m[a(696743466)]()-n[a(
-959101890)]()+v[a(766118198)]/1000 Y=598639567 end end else if Y<316515151 then
-y[a(410219392)]+=1 Y=622617661 else if Y<320302195 then O=ad+1 Y=239575229 else
-if v[a(50095188)]and ad>=Q then Y=581835453 else Y=259994396 end end end end
-else if Y<484465952 then if Y<470328722 then P=ad+0.25 Y=893193665 else if Y<
-478050198 then W=v[a(265238825)]and ai and not V Y=275270400 else aj=ae and ae[
-a(784977721)]Y=743659028 end end else if Y<570020169 then M:Set(a(545914878)..J[
-a(490450317)])Y=0 else if Y<581835453 then C()Y=259994396 else Q=ad+60 Y=
-570020169 end end end end else if Y<740154094 then if Y<694662317 then if Y<
-599531136 then J:step(ae,X,W,math[a(744976331)](o[a(241799914)],0.08),v[a(
-265238825)]and ai and V)Y=724823663 else if Y<622617661 then H()Y=851779228 else
-V=r[a(536670946)]()Y=470328722 end end else if Y<700862979 then E[a(117378978)](
-)Y=801925810 else if Y<724823663 then ai=y[a(487718611)]and ah and ah[a(
-265238825)]and ag and d:GetFocusedTextBox()==nil Y=478050198 else if ad>=P then
-Y=425511771 else Y=0 end end end end else if Y<850231564 then if Y<743659028
-then ah=E[a(442566654)]Y=700862979 else if Y<801925810 then if v[a(953542856)]
-and ai and aj and E[a(117378978)]and r[a(846658091)]()and type(aj[a(262018524)])
-==a(201034085)and x(m[a(696743466)](),q[a(821731048)](aj[a(262018524)]),p[a(
-304534819)],p[a(265336047)])then Y=694662317 else Y=622617661 end else if r[a(
-536670946)]()then Y=293859607 else Y=622617661 end end end else if Y<889606467
-then if Y<851779228 then if ad>=O or E[a(442566654)]and not E[a(442566654)][a(
-530430252)]then Y=316515151 else Y=320302195 end else B()Y=320302195 end else if
-Y<893193665 then ad=os[a(225526327)]()Y=850231564 else L:Set(not y[a(487718611)]
-and a(931392980)or not v[a(265238825)]and a(75330092)or V and a(234282513)or af
-and a(918688925)or a(334517527))Y=484465952 end end end end end end end)ac=
-21260994 else J:releaseAll()ac=0 end end else if ac<783090167 then if ac<
-679795180 then do return end else if not y[a(88106357)]then ac=465989338 else ac
-=397168873 end end else if ac<803046220 then y[a(324193116)]=tostring(ab)ac=
-436471206 else y[a(179762527)]+=1 ac=783090167 end end end end end)U=861888250
-end else if U<465932394 then K:AddCleanup(S)U=14085495 else G=function(aa,ab,ac)
-for ad,ae in ipairs(getconnections(aa[ab]))do if type(ae[a(422402875)])==a(
-955591627)then if debug[a(641726886)](ae[a(422402875)],a(900237589))==ac then
-return ae[a(422402875)]end local af=F(ae[a(422402875)],ac)if af then return af
-end end end return nil end U=362118459 end end else if U<494134792 then if U<
-482436709 then K:Toggle({[a(109657756)]=a(602212170),[a(429516270)]=a(953542856)
-,[a(374365489)]=v[a(953542856)],[a(635638590)]=function(aa)v[a(953542856)]=aa
-end})U=500954558 else z={}U=260592580 end else if U<500954558 then J=w(function(
-aa)E[a(554590072)](aa)end,function(aa)if E[a(21915392)]then E[a(21915392)](aa)
-end end)U=146874212 else K:Slider({[a(109657756)]=a(979804910),[a(429516270)]=a(
-766118198),[a(874870803)]=-50,[a(43139067)]=50,[a(957631412)]=1,[a(374365489)]=v
-[a(766118198)],[a(612826611)]=a(898415163),[a(635638590)]=function(aa)v[a(
-766118198)]=aa end})U=138651304 end end end else if U<608765397 then if U<
-559786206 then if U<542561873 then t=assert(loadstring(s))()U=303099276 else v={
-[a(265238825)]=false,[a(766118198)]=0,[a(50095188)]=true,[a(953542856)]=true}U=
-283506120 end else if U<572641098 then g=f:WaitForChild(a(301838690)):
-WaitForChild(a(841371897))U=62052335 else e=game:GetService(a(644024111))U=
-983408559 end end else if U<661312971 then if U<646249563 then M=K:Paragraph(a(
-484977281))U=161192611 else if u[a(166973400)][a(50095188)]~=nil then U=
-209434695 else U=993813269 end end else if U<694425226 then b=game:GetService(a(
-925645083))U=160258769 else if U<708872184 then T[a(420123705)](S)U=141384820
-else C=function()local aa,ab local ac=747350865 while ac~=0 do if ac<705752169
-then if ac<276096849 then if aa then ac=906040225 else ac=728092569 end else if
-ac<408117242 then aa,ab=pcall(function()local ad,ae local af=836086321 while af
-~=0 do if af<836086321 then if af<501675018 then ae=workspace[a(646189424)]af=
-501675018 else ad:CaptureController()af=853832406 end else if af<853832406 then
-ad=game:GetService(a(831621332))af=316441552 else ad:ClickButton2(Vector2[a(
-605305147)],ae and ae[a(802021548)]or CFrame[a(978059672)])af=0 end end end end)
-ac=139611012 else y[a(405243228)]=a(206025174)ac=0 end end else if ac<747350865
-then if ac<728092569 then do return false end else y[a(405243228)]=tostring(ab)
-ac=0 end else if ac<906040225 then if not y[a(88106357)]or not v[a(50095188)]
-then ac=705752169 else ac=276096849 end else y[a(627976404)]+=1 ac=408117242 end
-end end end return aa end U=860697568 end end end end end else if U<861888250
-then if U<765317034 then if U<724431084 then if U<715481133 then B()U=380623635
-else y={[a(88106357)]=true,[a(179762527)]=0,[a(324193116)]=a(206025174),[a(
-487718611)]=false,[a(627976404)]=0,[a(405243228)]=a(206025174),[a(410219392)]=0}
-U=482436709 end else if U<760317196 then q=require(k)U=765317034 else n=require(
-i)U=295514494 end end else if U<787945033 then if U<769179952 then r=require(l)U
-=6091004 else p=require(j)[a(830184997)]U=724431084 end else if U<860697568 then
-R=a(185461988)U=135390910 else D=f[a(24978378)]:Connect(C)U=352193894 end end
-end else if U<942439191 then if U<914808340 then if U<881166045 then _G[a(
-401812370)]={[a(51590248)]=a(128868975),[a(166973400)]=v,[a(988152216)]=y,[a(
-417060855)]=S,[a(419605149)]={[a(913099451)]=C},[a(676103355)]={[a(969766354)]=w
-,[a(351624545)]=x},[a(764781401)]=function()local aa=0 for ab in pairs(J[a(
-713160187)])do aa+=1 end return{[a(487718611)]=y[a(487718611)],[a(265238825)]=v[
-a(265238825)],[a(859049799)]=J[a(490450317)],[a(593258027)]=aa,[a(179762527)]=y[
-a(179762527)],[a(324193116)]=y[a(324193116)],[a(50095188)]=v[a(50095188)],[a(
-627976404)]=y[a(627976404)],[a(405243228)]=y[a(405243228)],[a(953542856)]=v[a(
-953542856)],[a(719070759)]=E[a(117378978)]~=nil,[a(410219392)]=y[a(410219392)]}
-end}U=0 else K:Toggle({[a(109657756)]=a(604337616),[a(429516270)]=a(50095188),[
-a(374365489)]=v[a(50095188)],[a(635638590)]=function(aa)v[a(50095188)]=aa B()end
-})U=468867841 end else if U<933083895 then if game[a(8015671)]~=10792671340 then
-U=321537606 else U=661312971 end else B=function()if not v[a(50095188)]then A()
-return end for aa,ab in ipairs(getconnections(f[a(24978378)]))do if ab[a(
-265238825)]and type(ab[a(422402875)])==a(955591627)and debug[a(641726886)](ab[a(
-422402875)],a(204162822))==g:GetFullName()then local ac,ad=pcall(debug[a(
-676158864)],ab[a(422402875)])if ac and table[a(725758736)](ad,a(363494504))and
-table[a(725758736)](ad,a(887177842))then local ae=pcall(function()ab:Disable()
-end)if ae and ab[a(265238825)]==false then z[ab]=true end end end end end U=
-708872184 end end else if U<955128069 then if U<946329589 then if u and u[a(
-417060855)]then U=123672128 else U=162911327 end else S=function()local aa=
-319284033 while aa~=0 do if aa<638364021 then if aa<295235582 then if aa<
-236125382 then J:releaseAll()aa=586372934 else do return end end else if aa<
-319284033 then if _G[a(401812370)]and _G[a(401812370)][a(988152216)]==y then aa=
-795100948 else aa=0 end else if aa<586372934 then if not y[a(88106357)]then aa=
-236125382 else aa=638364021 end else D:Disconnect()aa=997953973 end end end else
-if aa<968630727 then if aa<795100948 then y[a(88106357)]=false aa=995218659 else
-_G[a(401812370)]=nil aa=0 end else if aa<995218659 then K:Destroy()aa=295235582
-else if aa<997953973 then c:UnbindFromRenderStep(R)aa=124926032 else A()aa=
-968630727 end end end end end end U=381968728 end else if U<983408559 then v[a(
-953542856)]=u[a(166973400)][a(953542856)]==true U=942439191 else if U<993813269
-then f=b[a(774728734)]U=559786206 else if u[a(166973400)][a(953542856)]~=nil
-then U=955128069 else U=942439191 end end end end end end end end end
+local a do local b={[11030116]={'Yb\165\189\216\250\255>6\158e',169,36},[1433222
+]={':[\19',70,98},[10202400]={'\v\139\144\156\14\158o',9,60},[4904465]={
+'\1566\29\14\6d',117,213},[6789229]={'mxK(\31',84,206},[16109683]={
+'\253\168\140\157',74,18},[2508017]={'&!I""/O,O',189,114},[8668645]={
+'\222\2157\162y',178,44},[7113810]={'\220Lk\24?\221',9,244},[10566269]={
+'\130\253 l\175',11,46},[6349479]={'\209:\157\232D\215\5\158\162j',245,140},[
+8601303]={'\154;\28\223?',58,56},[15016238]={'~\146O\223\19\24\225',230,100},[
+11900343]={'\244\149\217\141-\246\246\212b58',200,21},[16488775]={
+'\168.(d&2\153\127',241,107},[8753474]={'|9\227[<z\140\187\233\2392',154,122},[
+7100750]={'\200\192\v\1>c',251,216},[3848526]={'\163\243J\154',118,135},[6616317
+]={'\202\0\25\221,\185[nhx\140]\168',171,26},[2619052]={
+'xU\172?\183\16\240\236\22\219$\180Stls\143P\182',7,50},[12061587]={'\253cw7',
+151,201},[7774730]={'\218\185\240h\141',41,7},[3215557]={'v~\189c}\235',145,209}
+,[9302744]={'\151|@\191\6\137\169\214\152\162\31',66,5},[6753139]={
+'X\168\163\127\190`',89,102},[3284424]={'\208}\221&\131',227,107},[10120185]={
+'\1728\198\220m\15\132',171,219},[532689]={'\233\247\225\215:/\22.i\151T',32,197
+},[16258196]={'\185-W\249X',148,87},[12064411]={'\185\127\244',174,42},[4728404]
+={'\248\218\223\253\18\137',12,97},[6550895]={'\177=\176\162\23{',255,169},[
+8163928]={'9\236<\185\171\5\178',53,35},[2384952]={'\151\254\230\30',89,128},[
+4336778]={'\167t\237M\18<',40,76},[6520198]={'nH\238',168,95},[1405889]={
+'\162\181\2mC\b\141\251\204\170',134,52},[9290377]={'5n^',109,141},[3207101]={
+'\221\4\174',38,34},[16737610]={'\161X[\3\131\21)_P\198\4\15!h\207\4',223,113},[
+13211630]={'\163\151\202\153\190~\191\169\170\155\195\166\197w\203\170\197',54,
+92},[12180295]={'\224\230RN\31D{\157',153,31},[8042596]={'\183\215\246\146',78,
+201},[1776599]={"{\1'\196(\254\190",100,119},[11689019]={'b\190\0\220\23',167,
+163},[4317949]={'\26&\178q\155',245,211},[14997186]={'\5\22\231:',149,70},[
+10342175]={'\142\128\239\131\185\219\254\228\211`\20',163,5},[10802194]={
+'\26\208*\130',67,11},[12550898]={'OK\206',141,229},[1942290]={
+'\211\152\198\215u',233,242},[2045241]={'SE\248\222',191,241},[12931696]={
+'\223\200\n\150}\227y',29,147},[11910721]={'-\149\201\236',104,1},[251980]={
+'\16|\212\254+\241\243y',32,199},[11242226]={'\229\0239\152\236\160"',154,221},[
+1441967]={'\u{168}^',73,24},[11957622]={
+'n\212\252\162\227\181H\217!>\141\0010q\152\253',13,133},[2737508]={
+'\221\154l\184',131,27},[14567176]={
+'\0057W\n\151\196\2136\20E`\182\156\197\226{!',22,148},[2937324]={'\202\23\169-'
+,130,88},[3719802]={':\252\180S\155?\210\165\191\143\19\a\243\223Q',162,9},[
+1874584]={'\232\129\240Ss\144p',212,201},[16717093]={'i\184,\25',244,116},[
+15533459]={'\175',160,225},[1327987]={'\186\190\26\157\210\137o',88,222},[
+2882508]={'\241\2016n\206\154',47,163},[11977495]={'z>\251\238`',57,94},[5592361
+]={'\nv\\d',143,253},[16070202]={'\236,s\206\199+\a\20\146k\211PL\251\174',43,
+178},[6134115]={'\155\131\183*',246,249},[14337359]={'\24\207|',232,103},[
+14033188]={'n\214\0218\169bI\254\244"\149\186.%\208',21,46},[10051901]={
+'\192\225\210\180&\3>\191\186',52,9},[3266947]={
+'\133w2\213\205@q\166\255\0\178e',178,192},[4193440]={'\0048\177_',43,203},[
+2424855]={'\243',29,117},[5258962]={'-\147\229\179\254g',124,133},[1240624]={
+'\2351\146\196\178\199Wx{',171,9},[11717926]={'l`w\235',100,106},[1589980]={
+'zF\143\f\20\\\17)\127`\129',149,227},[9446724]={'\151+k\173\181',202,43},[
+2525246]={'\159\131\206,[I',237,143},[13252322]={'\1~o\t\242',157,2},[13313491]=
+{'\133\206&f',71,97},[8435958]={'\229\243/\15\211\182',250,63},[15634402]={
+'cZ\17',193,137},[15439128]={'\189\212\200\182\24\30\229\251',247,251},[10217247
+]={'k\179z\2\221',102,223},[11710114]={'\177\218\189\209\185',110,204},[14064499
+]={'\147\31\211Y.~\131',138,218},[14347599]={'\170\28\211l\234\193,\r',93,108},[
+15364668]={'\255c\170\166oK\241',45,67},[2301968]={
+')b\15\152\206\147\139\31<l\0\151{\239;',179,54},[14965318]={'\230\192\218/\30',
+92,31},[9571899]={'A\165\248\28X',72,215},[704563]={'\211~\145.e',122,170},[
+1079836]={'\220j#x\209\19\247',93,205},[10897990]={'',214,125},[3655612]={
+"\231'r\0>h\194>\163\150",107,241},[3054890]={'\226>\243\6lL\22\28\212[\217"R',
+141,115},[5373649]={'::\205\212\253t}\f\222',37,182},[13161048]={
+'-\134Q\180\195\217\28\29n',232,102},[12558689]={'I\172b',251,95},[1397326]={
+'\186.',18,115},[6034698]={'o\196\150\215h\213\149\210\149',99,174},[2704416]={
+'\141\3\184\170',108,53},[4379034]={'k\239D\202\234\143\155i',190,118},[12431595
+]={'\158\171\192\128\237',95,226},[11690497]={
+'\218\209\24\1841\143I\128mP{@\183\30\201\243\237',140,180},[7569935]={
+'\189\146\28\6}\197\236',132,188},[13107467]={
+'\222\22l\\\31\3\216r\210.\aVHIwr\180S7\157\223\\\160\176\162z',222,253},[
+8140205]={'\153PB\133b"\248',60,165},[14553674]={'@\149T\26K',150,94},[10760066]
+={'y\249\25\232\141\212D\203\216\153Y\168\250\143w{',150,138},[13595038]={
+"\3I_u\174o\186\148M\246\162\243\226^?\141\144\183\224\248 'nT\201\137\16\179o\163\174\20\b\4?t\167\170\2\202M\196}*\221d=\147J\194\204\238)\228~W\190D\253\170]\228\189\19\201A`f\176t\255\162"
+,165,216},[12586138]={'\255vU\188\132',183,240},[12850820]={
+']J\201y\16\183K\231\180\20\r>_~',181,216},[1247534]={'\141\140\128\2',34,219},[
+15962965]={'j\1412\219\216As\166',184,28},[6027168]={'\22\u{2995}',65,169},[
+14361202]={'\181\129;\2117\141',81,235},[787336]={'\245\v|\217',62,127},[3329742
+]={"\215'\234Avb\162s\143",146,24},[15035787]={'&\205/9',244,6},[11971655]={
+'o\170\178',173,84},[10891984]={'O1\235N\n',26,177},[9538871]={
+'\29\226\182\167\194\2168\129_\191\229\130\240',62,155},[9510516]={
+'\220\232\208\1963/\3',18,153},[5733418]={'\199T\2\13463\141k\r$',39,181},[
+13602526]={'\187\251]\147z\185&',126,87},[8814157]={'\196@/\195\147\163\2415',
+202,125},[3891970]={'t\158\195\197 ',252,46},[8184667]={'\134L&\186\188\22a',135
+,162},[3002389]={'\241f\234\171vN',66,51},[309568]={'\17\19k',57,225},[6565443]=
+{'\24\211\134\207*F',250,123},[9035870]={'D\1461\189\21',9,110},[13567654]={
+'\220\143\191\208w',235,102},[3383902]={"'\241b\147\251\187\14h",90,225}}local c
+={}local d,e,f=string.byte,string.char,table.concat a=function(g)local h=c[g]if
+h~=nil then return h end local i,j,k local l=4152278 while l~=0 do if l<8124056
+then if l<4152278 then h=f(k)l=8124056 else if l<7510216 then i=b[g]l=7510216
+else j=i[2]l=14586152 end end else if l<14154972 then if l<13133853 then c[g]=h
+l=13133853 else b[g]=nil l=0 end else if l<14586152 then for m=1,#i[1]do j=(j*
+864464967+i[3])%256 k[m]=e((d(i[1],m)-j)%256)end l=2823828 else k={}l=14154972
+end end end end return h end end local b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v
+,w,x,y,z,A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T local U=2875499 while U~=0 do
+if U<5737424 then if U<3174322 then if U<2171926 then if U<1382865 then if U<
+803867 then if U<632746 then D=f[a(13567654)]:Connect(C)U=12129251 else K:
+LoadConfig(a(10120185),true)U=9376323 end else if U<1363936 then u=_G[a(10342175
+)]U=3714891 else K:Toggle({[a(11910721)]=a(3329742),[a(11717926)]=a(9510516),[a(
+16258196)]=v[a(9510516)],[a(4379034)]=function(V)v[a(9510516)]=V if not V then J
+:releaseAll()end end})U=5520985 end end else if U<2034120 then if U<1910071 then
+if u and u[a(6753139)]then U=13407761 else U=12149977 end else w=function(V,W)
+local X local Y=6173808 while Y~=0 do if Y<6173808 then function X:releaseAll()
+for Z in pairs(self[a(6134115)])do self[a(6134115)][Z]=nil pcall(W,Z)end end Y=
+16767017 else if Y<16767017 then X={[a(8184667)]=nil,[a(6134115)]={},[a(3002389)
+]=0}Y=3638754 else function X:step(Z,_,aa,ab,ac)local ad local ae=6459924 while
+ae~=0 do if ae<6740054 then if ae<4678585 then if ae<3475040 then self:
+releaseAll()ae=4678585 else if ac then ae=14211940 else ae=15418399 end end else
+if ae<5557226 then do return end else if ae<6459924 then self[a(8184667)]=Z ae=
+11377126 else if self[a(8184667)]~=Z then ae=12332578 else ae=11377126 end end
+end end else if ae<12332578 then if ae<8206274 then for af,ag in pairs(self[a(
+6134115)])do if _>=ag[a(1240624)]then self[a(6134115)][af]=nil W(af)end end ae=
+3475040 else if ae<11377126 then for af=Z[a(9446724)]or 1,ad do local ag=Z[a(
+11689019)][af]if ag[a(15035787)]>_ then break end if Z[a(5592361)][af]or _-ag[a(
+15035787)]>ab then continue end local ah=ag[a(14997186)]if type(ah)~=a(3215557)
+or ah<1 or ah>4 or ah%1~=0 then continue end local ai=self[a(6134115)][ah]if ai
+then if ai[a(7113810)]and _<ai[a(1240624)]then continue end self[a(6134115)][ah]
+=nil W(ah)end V(ah)if Z[a(5592361)][af]then local aj=tonumber(ag[a(16109683)])or
+ag[a(15035787)]self[a(6134115)][ah]={[a(1240624)]=aj>ag[a(15035787)]and aj+0.005
+or _+0.025,[a(7113810)]=aj>ag[a(15035787)]}self[a(3002389)]+=1 end end ae=0 else
+if not aa and not ac or not Z or _~=_ or math[a(309568)](_)==math[a(2384952)]
+then ae=907874 else ae=6740054 end end end else if ae<14211940 then self:
+releaseAll()ae=5557226 else if ae<15418399 then do return end else ad=math[a(
+9290377)](#Z[a(11689019)],(Z[a(9446724)]or 1)+127)ae=8206274 end end end end end
+end Y=0 end end end return X end U=9903615 end else if U<2143656 then K:
+AddCleanup(S)U=3937145 else c:BindToRenderStep(R,Enum[a(12850820)][a(8042596)][
+a(16258196)]+5,function()local aa,ab local ac=9344237 while ac~=0 do if ac<
+9344237 then if ac<5885488 then if not aa then ac=5885488 else ac=0 end else if
+ac<6399943 then y[a(2882508)]+=1 ac=16495322 else aa,ab=pcall(function()local ad
+,ae,af,ag,ah,ai,aj,V,W,X local Y=8090451 while Y~=0 do if Y<7521193 then if Y<
+5230378 then if Y<4101826 then if Y<937847 then y[a(5258962)]+=1 Y=15704118 else
+if Y<3314812 then L:Set(not y[a(1942290)]and a(16737610)or not v[a(9510516)]and
+a(12550898)or V and a(1079836)or af and a(8140205)or a(14567176))Y=5230378 else
+if v[a(15364668)]and ad>=Q then Y=15465223 else Y=16715776 end end end else if Y
+<4359577 then aj=ae and ae[a(7774730)]Y=6845715 else if Y<4592855 then B()Y=
+3314812 else if ad>=P then Y=7521193 else Y=0 end end end end else if Y<6651330
+then if Y<5376844 then M:Set(a(2301968)..J[a(3002389)])Y=0 else if Y<6338527
+then O=ad+1 Y=14024005 else ai=y[a(1942290)]and ah and ah[a(9510516)]and ag and
+d:GetFocusedTextBox()==nil Y=4101826 end end else if Y<6715117 then ah=E[a(
+8163928)]Y=6338527 else if Y<6845715 then X=m[a(1441967)]()-n[a(1327987)]()+v[a(
+6550895)]/1000 Y=12119811 else if v[a(5373649)]and ai and aj and E[a(2937324)]
+and r[a(9571899)]()and type(aj[a(7569935)])==a(3215557)and x(m[a(1441967)](),q[
+a(14064499)](aj[a(7569935)]),p[a(1247534)],p[a(1874584)])then Y=13086041 else Y=
+15704118 end end end end end else if Y<12595320 then if Y<10531170 then if Y<
+8090451 then P=ad+0.25 Y=937847 else if Y<9332365 then ad=os[a(11710114)]()Y=
+11043730 else H()Y=4359577 end end else if Y<11043730 then C()Y=16715776 else if
+Y<12119811 then if ad>=O or E[a(8163928)]and not E[a(8163928)][a(8435958)]then Y
+=5376844 else Y=3314812 end else J:step(ae,X,W,math[a(9290377)](o[a(10566269)],
+0.08),v[a(9510516)]and ai and V)Y=4592855 end end end else if Y<15465223 then if
+Y<13086041 then if r[a(2704416)]()then Y=442405 else Y=15704118 end else if Y<
+14024005 then E[a(2937324)]()Y=12595320 else if not y[a(1942290)]or not E[a(
+8163928)]or not E[a(8163928)][a(8435958)]then Y=9332365 else Y=4359577 end end
+end else if Y<16649768 then if Y<15704118 then Q=ad+60 Y=10531170 else V=r[a(
+2704416)]()Y=16649768 end else if Y<16715776 then W=v[a(9510516)]and ai and not
+V Y=6715117 else ae,af,ag=I()Y=6651330 end end end end end end end)ac=3562661
+end end else if ac<13752138 then if ac<12378125 then if not y[a(11242226)]then
+ac=12378125 else ac=6399943 end else do return end end else if ac<16495322 then
+J:releaseAll()ac=0 else y[a(6034698)]=tostring(ab)ac=13752138 end end end end
+end)U=2269860 end end end else if U<2867343 then if U<2359201 then if U<2269860
+then I=function()local aa,ab,ac,ad,ae local af=9509853 while af~=0 do if af<
+9225869 then if af<6190851 then if af<5419890 then ad=false af=5419890 else if
+ad and aa[a(3891970)]:isDown(a(14337359),m[a(3848526)]())then af=6194571 else af
+=9902329 end end else if af<6194571 then if ad and aa[a(13313491)]and aa[a(
+13313491)][a(6520198)]~=a(14337359)and(aa[a(14347599)]==a(4193440)or aa[a(
+14347599)]==a(8140205))then af=86073 else af=5419890 end else if af<9047749 then
+ad=false af=9902329 else ad=aa~=nil and ac~=nil and ac[a(14337359)][a(2737508)]
+==a(8140205)af=6190851 end end end else if af<9902329 then if af<9509853 then do
+return nil end else if not E[a(3284424)]then af=9225869 else af=12768951 end end
+else if af<12768951 then ae=ab and ab[a(2704416)]()or false af=0 else if af<
+14253175 then aa,ab,ac=nil af=14253175 else for ag,ah in pairs(debug[a(11900343)
+](E[a(3284424)]))do if type(ah)~=a(13252322)then continue end if type(ah[a(
+11689019)])==a(13252322)and type(ah[a(5592361)])==a(13252322)and type(ah[a(
+10891984)])==a(13252322)then aa=ah elseif type(ah[a(2704416)])==a(16488775)then
+ab=ah elseif type(ah[a(14337359)])==a(13252322)and ah[a(14337359)][a(2737508)]
+then ac=ah end end af=9047749 end end end end end return aa,ad and not ae,ad end
+U=5602353 else _G[a(10342175)]={[a(10217247)]=a(3207101),[a(6753139)]=v,[a(
+6789229)]=y,[a(2525246)]=S,[a(12931696)]={[a(10051901)]=C},[a(1776599)]={[a(
+3719802)]=w,[a(532689)]=x},[a(1589980)]=function()local aa=0 for ab in pairs(J[
+a(6134115)])do aa+=1 end return{[a(1942290)]=y[a(1942290)],[a(9510516)]=v[a(
+9510516)],[a(12586138)]=J[a(3002389)],[a(14553674)]=aa,[a(2882508)]=y[a(2882508)
+],[a(6034698)]=y[a(6034698)],[a(15364668)]=v[a(15364668)],[a(3655612)]=y[a(
+3655612)],[a(2508017)]=y[a(2508017)],[a(5373649)]=v[a(5373649)],[a(1405889)]=E[
+a(2937324)]~=nil,[a(5258962)]=y[a(5258962)]}end}U=0 end else if U<2656266 then f
+=b[a(8753474)]U=8386774 else j=e:WaitForChild(a(14361202)):WaitForChild(a(
+6753139))U=4711064 end end else if U<3161023 then if U<2875499 then i=g:
+WaitForChild(a(11977495))U=2656266 else if game[a(6565443)]~=10792671340 then U=
+7876755 else U=4028710 end end else if U<3168093 then if T and T[a(13161048)]
+then U=12854278 else U=632746 end else K:Toggle({[a(11910721)]=a(5733418),[a(
+11717926)]=a(5373649),[a(16258196)]=v[a(5373649)],[a(4379034)]=function(aa)v[a(
+5373649)]=aa end})U=11039399 end end end end else if U<4209122 then if U<3767256
+then if U<3613382 then if U<3262520 then t=assert(loadstring(s))()U=803867 else
+v[a(6550895)]=tonumber(u[a(6753139)][a(6550895)])or 0 U=14974702 end else if U<
+3714891 then O,P,Q=0,0,0 U=15205993 else v={[a(9510516)]=false,[a(6550895)]=0,[
+a(15364668)]=true,[a(5373649)]=true}U=1382865 end end else if U<3937145 then if
+U<3845332 then m=require(h)U=11465095 else u[a(2525246)]()U=1910071 end else if
+U<4028710 then N:Button(a(2525246),S)U=15363503 else b=game:GetService(a(
+15016238))U=7396236 end end end else if U<4855940 then if U<4705852 then if U<
+4364462 then A=function()for aa in pairs(z)do pcall(function()aa:Enable()end)end
+table[a(12431595)](z)end U=14444686 else G=function(aa,ab,ac)for ad,ae in
+ipairs(getconnections(aa[ab]))do if type(ae[a(15962965)])==a(16488775)then if
+debug[a(2045241)](ae[a(15962965)],a(15533459))==ac then return ae[a(15962965)]
+end local af=F(ae[a(15962965)],ac)if af then return af end end end return nil
+end U=8073288 end else if U<4711064 then r=require(l)U=4909900 else k=e[a(
+14361202)]:WaitForChild(a(8668645))U=12862732 end end else if U<4963782 then if
+U<4909900 then F=function(aa,ab)for ac,ad in pairs(debug[a(11900343)](aa))do if
+type(ad)==a(16488775)and debug[a(2045241)](ad,a(15533459))==ab then return ad
+end end return nil end U=4364462 else s=game:HttpGet(a(13595038)..DateTime[a(
+1441967)]()[a(2619052)])U=3174322 end else if U<5520985 then v[a(15364668)]=u[a(
+6753139)][a(15364668)]==true U=14943703 else if U<5602353 then K:Toggle({[a(
+11910721)]=a(8814157),[a(11717926)]=a(15364668),[a(16258196)]=v[a(15364668)],[a(
+4379034)]=function(aa)v[a(15364668)]=aa B()end})U=3168093 else J=w(function(aa)E
+[a(3284424)](aa)end,function(aa)if E[a(13602526)]then E[a(13602526)](aa)end end)
+U=5737424 end end end end end end else if U<11465095 then if U<8149659 then if U
+<7263023 then if U<6274961 then if U<6106035 then K=t:CreateWidget({[a(4317949)]
+=a(16070202),[a(1397326)]=a(14033188),[a(9035870)]=200,[a(6753139)]={[a(15439128
+)]=true},[a(3383902)]=Vector2[a(1433222)](24,100)})U=1363936 else z={}U=4209122
+end else if U<7262490 then e=game:GetService(a(11690497))U=2359201 else N=K:Row(
+)U=3613382 end end else if U<7876755 then if U<7396236 then o=require(j)[a(
+4904465)]U=8589632 else c=game:GetService(a(6349479))U=8149659 end else if U<
+8073288 then error(a(13107467),0)U=4028710 else H=function()local aa,ab,ac,ad,ae
+local af=4148506 while af~=0 do if af<8143725 then if af<4148506 then if af<
+1956999 then if af<1395271 then ab=aa:FindFirstChild(a(8601303))af=7750297 else
+E[a(8163928)],E[a(3284424)],E[a(13602526)]=aa,ac,ad af=6071620 end else if af<
+2248825 then y[a(1942290)]=false af=12789816 else E[a(2937324)]=ae and G(ae,a(
+10202400),a(2937324))af=12428486 end end else if af<6071620 then if af<4920062
+then aa=e:FindFirstChild(a(9302744))af=15034638 else do return end end else if
+af<7750297 then ae=aa:FindFirstChild(a(787336))af=2248825 else if not ab then af
+=9807758 else af=8567867 end end end end else if af<12327696 then if af<8683827
+then if af<8567867 then y[a(1942290)]=false af=8683827 else ac=G(ab,a(10202400),
+a(3284424))af=12327696 end else if af<9807758 then do return end else y[a(
+1942290)]=false af=4920062 end end else if af<12789816 then if af<12428486 then
+ad=G(ab,a(12180295),a(13602526))af=14569380 else y[a(1942290)]=true af=0 end
+else if af<14569380 then do return end else if af<15034638 then if not ac or not
+ad then af=8143725 else af=1395271 end else if not aa then af=1956999 else af=
+160907 end end end end end end end end U=2171926 end end end else if U<9376323
+then if U<8547215 then if U<8386774 then d=game:GetService(a(10760066))U=6274961
+else g=f:WaitForChild(a(9538871)):WaitForChild(a(4336778))U=11294750 end else if
+U<8589632 then L=K:Paragraph(a(16737610))U=12818660 else p=require(j)[a(787336)]
+U=13920997 end end else if U<10984703 then if U<9903615 then B()U=2143656 else x
+=function(aa,ab,ac,ad)if type(ab)~=a(3215557)or ab~=ab or math[a(309568)](ab)==
+math[a(2384952)]then return false end if ad<=ac or aa>ab then return false end
+return ab-aa<=(ac+ad)*0.5 end U=15677975 end else if U<11039399 then C=function(
+)local aa,ab local ac=5374493 while ac~=0 do if ac<5374493 then if ac<943318
+then y[a(2508017)]=tostring(ab)ac=0 else if ac<4801893 then y[a(3655612)]+=1 ac=
+7739293 else aa,ab=pcall(function()local ad,ae local af=9547689 while af~=0 do
+if af<9547689 then if af<9175440 then ae=workspace[a(6616317)]af=13984502 else
+ad:ClickButton2(Vector2[a(10802194)],ae and ae[a(4728404)]or CFrame[a(251980)])
+af=0 end else if af<13984502 then ad=game:GetService(a(11030116))af=6713270 else
+ad:CaptureController()af=9175440 end end end end)ac=8091868 end end else if ac<
+8091868 then if ac<7739293 then if not y[a(11242226)]or not v[a(15364668)]then
+ac=10914091 else ac=4801893 end else y[a(2508017)]=a(10897990)ac=0 end else if
+ac<10914091 then if aa then ac=943318 else ac=667131 end else do return false
+end end end end end return aa end U=391026 else if U<11294750 then K:Slider({[a(
+11910721)]=a(3054890),[a(11717926)]=a(6550895),[a(12558689)]=-50,[a(12064411)]=
+50,[a(12061587)]=1,[a(16258196)]=v[a(6550895)],[a(7100750)]=a(11971655),[a(
+4379034)]=function(aa)v[a(6550895)]=aa end})U=8547215 else h=g:WaitForChild(a(
+14965318))U=2867343 end end end end end else if U<14444686 then if U<12854278
+then if U<12149977 then if U<12129251 then n=require(i)U=7263023 else E={}U=
+4855940 end else if U<12818660 then if u and u[a(2525246)]then U=3845332 else U=
+1910071 end else M=K:Paragraph(a(11957622))U=7262490 end end else if U<13407761
+then if U<12862732 then T[a(13161048)](S)U=632746 else l=g:WaitForChild(a(787336
+))U=3767256 end else if U<13920997 then v[a(9510516)]=u[a(6753139)][a(9510516)]
+==true U=3262520 else q=require(k)U=4705852 end end end else if U<15205993 then
+if U<14943703 then if U<14884717 then B=function()if not v[a(15364668)]then A()
+return end for aa,ab in ipairs(getconnections(f[a(13567654)]))do if ab[a(9510516
+)]and type(ab[a(15962965)])==a(16488775)and debug[a(2045241)](ab[a(15962965)],a(
+2424855))==g:GetFullName()then local ac,ad=pcall(debug[a(3266947)],ab[a(15962965
+)])if ac and table[a(6027168)](ad,a(16717093))and table[a(6027168)](ad,a(
+15634402))then local ae=pcall(function()ab:Disable()end)if ae and ab[a(9510516)]
+==false then z[ab]=true end end end end end U=10984703 else S=nil U=15517066 end
+else if U<14974702 then if u[a(6753139)][a(5373649)]~=nil then U=15676693 else U
+=12149977 end else if u[a(6753139)][a(15364668)]~=nil then U=4963782 else U=
+14943703 end end end else if U<15517066 then if U<15363503 then R=a(13211630)U=
+14884717 else T=rawget(getfenv(),a(704563))U=3161023 end else if U<15676693 then
+S=function()local aa=5920602 while aa~=0 do if aa<10437113 then if aa<3929484
+then if aa<3623200 then y[a(11242226)]=false aa=14719170 else J:releaseAll()aa=
+12134058 end else if aa<5920602 then _G[a(10342175)]=nil aa=0 else if aa<
+10102215 then if not y[a(11242226)]then aa=10437113 else aa=1855578 end else K:
+Destroy()aa=16277005 end end end else if aa<13732558 then if aa<12134058 then do
+return end else D:Disconnect()aa=13732558 end else if aa<14719170 then A()aa=
+10102215 else if aa<16277005 then c:UnbindFromRenderStep(R)aa=3623200 else if _G
+[a(10342175)]and _G[a(10342175)][a(6789229)]==y then aa=3929484 else aa=0 end
+end end end end end end U=2034120 else if U<15677975 then v[a(5373649)]=u[a(
+6753139)][a(5373649)]==true U=12149977 else y={[a(11242226)]=true,[a(2882508)]=0
+,[a(6034698)]=a(10897990),[a(1942290)]=false,[a(3655612)]=0,[a(2508017)]=a(
+10897990),[a(5258962)]=0}U=6106035 end end end end end end end end
